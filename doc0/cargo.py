@@ -69,6 +69,8 @@ class Crate:
 
     description: str | None
 
+    version: str
+
     #: The directory of the crate, where its ``Cargo.toml`` is.
     path: Path
 
@@ -181,6 +183,7 @@ class CargoAdapter:
                     package=package["name"],
                     name=library["name"].replace("-", "_"),
                     description=package["description"],
+                    version=package["version"],
                     path=Path(package["manifest_path"]).parent,
                 )
             )
@@ -197,7 +200,7 @@ class CargoAdapter:
         files = (
             {
                 doc_root / "api" / "rust.rst": DocFile(
-                    f".. {GENERATED_NOTICE}\n\n{render_rust_page(crates)}\n"
+                    f".. {GENERATED_NOTICE}\n\n{render_rust_page(crates, summary=theme == "doc0")}\n"
                 )
             }
             if crates
@@ -327,16 +330,23 @@ class CargoAdapter:
         return None
 
 
-def render_rust_page(crates: list[Crate]) -> str:
+def render_rust_page(crates: list[Crate], *, summary: bool = False) -> str:
     """
-    The reST of ``api/rust.rst``: a link to the rustdoc of each crate.
+    The reST of ``api/rust.rst``: a table with a link to the rustdoc of each
+    crate, its kind, version and description. With ``summary`` (the doc0
+    theme), the table has the class that styles the Python summary tables.
     """
-    lines = ["Rust API", "========", ""]
+    lines = ["Rust API", "========", "", ".. list-table::"]
+    if summary:
+        lines.append("   :class: doc0-summary")
+    lines += ["   :widths: auto", ""]
     for crate in crates:
-        item = f"* `{crate.name} <rust/{crate.name}/index.html>`__"
-        if crate.description:
-            item += f": {_escape_rst(crate.description)}"
-        lines.append(item)
+        lines += [
+            f"   * - `{crate.name} <rust/{crate.name}/index.html>`__",
+            "     - ``crate``",
+            f"     - {_escape_rst(crate.version)}",
+            f"     - {_escape_rst(crate.description or '')}".rstrip(),
+        ]
     return "\n".join(lines)
 
 

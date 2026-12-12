@@ -472,6 +472,8 @@ div.highlight span.gp { user-select: none; }
 .doc0-summary td:first-child code.literal { background: none; padding: 0; font-size: var(--doc0-font-size-mono); }
 .doc0-summary td:last-child { color: var(--doc0-fg-muted); }
 .doc0-summary tbody tr:hover td { background: var(--doc0-bg-hover); }
+/* Rust API page: a version column between the kind and the description. */
+.doc0-summary td:nth-child(3):not(:last-child) { width: 5.5rem; white-space: nowrap; color: var(--doc0-fg-muted); }
 /* The kind column: a gray badge. */
 .doc0-summary td:nth-child(2) code.literal {
   display: inline-block;
@@ -728,6 +730,7 @@ span.highlighted { background: var(--doc0-mark); color: inherit; }
   h1 { font-size: 1.6rem; }
 
   .doc0-summary td:last-child { display: none; }
+  .doc0-summary td:nth-child(3):not(:last-child) { display: none; }
   .doc0-summary td:first-child { width: auto; }
   dl.py dl.py > dt.sig { padding-right: 5.6rem; }
 

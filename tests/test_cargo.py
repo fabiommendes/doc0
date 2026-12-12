@@ -398,8 +398,9 @@ def test_generate_makes_a_rust_page_that_links_each_crate(tmp_path):
 
     page = tree.files[tmp_path / "docs" / "api" / "rust.rst"].content
     assert "Rust API\n========" in page
-    assert "`alpha_lib <rust/alpha_lib/index.html>`__: The \\*first\\* one." in page
-    assert "`macros <rust/macros/index.html>`__" in page
+    assert ":class: doc0-summary" in page
+    assert "* - `alpha_lib <rust/alpha_lib/index.html>`__\n     - ``crate``\n     - 1.2.3\n     - The \\*first\\* one." in page
+    assert "* - `macros <rust/macros/index.html>`__\n     - ``crate``" in page
     assert "beta" not in page
     assert tmp_path / "docs" / "api" / "_index.rst" not in tree.files
     assert "   api/rust\n" in tree.files[tmp_path / "docs" / "index.rst"].content
@@ -407,6 +408,16 @@ def test_generate_makes_a_rust_page_that_links_each_crate(tmp_path):
     assert "project = 'Greek'" in conf
     assert "'doc0_external': [['alpha_lib', 'api/rust/alpha_lib/index.html'], ['macros', 'api/rust/macros/index.html']]" in conf
     assert tree.owned_dirs == {tmp_path / "docs" / "api": ()}
+
+
+@needs_cargo
+def test_the_rust_page_is_a_plain_table_under_other_themes(tmp_path):
+    make_workspace(tmp_path)
+
+    tree = Doc0.load(tmp_path, theme="default").generate()
+
+    page = tree.files[tmp_path / "docs" / "api" / "rust.rst"].content
+    assert ".. list-table::" in page and "doc0-summary" not in page
 
 
 @needs_cargo
@@ -760,8 +771,12 @@ def test_theme_navigation_links_the_rustdoc_pages_and_leaves_the_rust_page_out_o
         ("api/rust.html", "rust/alpha_lib/index.html"),
     ]:
         nav = sidebar(page).split('id="nav-modules"')[1]
+        assert nav.startswith(">Crates</h2>")
         assert f'<a href="{href}">alpha_lib</a>' in nav
         assert "beta" not in nav
+    # The table of the Rust page: name, kind, version, description.
+    table = (out / "api" / "rust.html").read_text()
+    assert 'class="doc0-summary' in table and "<code" in table and "1.2.3" in table
     assert "Rust API" not in sidebar("index.html").split('id="nav-guides"')[1].split("</section>")[0]
     assert '<a href="rust/alpha_lib/index.html">' in (out / "api" / "rust.html").read_text()
     assert "<title>Rust API" in (out / "api" / "rust.html").read_text()
