@@ -480,8 +480,10 @@ doc-zero only, since there is no Python package.
 directory, ``target/doc0``. ``[package.metadata.docs.rs]`` is not read. A
 ``RUSTDOCFLAGS`` variable replaces the flags that doc-zero passes (cargo gives
 it precedence over the configuration), and the look of the doc0 theme is lost.
-``doc0 serve`` watches the source files and ``Cargo.toml`` of the crates (not
-``target/``) and runs rustdoc after each rebuild of the guides. Cargo skips the
+``doc0 serve`` watches the directories of the documented crates (sources and
+``Cargo.toml``, but not ``target/``), the ``Cargo.toml`` of the project root
+and the ``Cargo.toml`` of every other workspace member (not their sources),
+so a change of members or of ``publish`` is noticed. It runs rustdoc after each rebuild of the guides. Cargo skips the
 crates that did not change, so only an edited crate is documented again. The
 pages are made from scratch when the documented crates, the stylesheet of
 doc-zero or its version change.

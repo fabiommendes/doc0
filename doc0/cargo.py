@@ -17,11 +17,19 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as module_version
 from logging import getLogger
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 from .errors import Doc0Error
 from .project import ApiDocs, Author, NavLink, ProjectConfig, ProjectMetadata, Watch
@@ -49,6 +57,9 @@ RUST_API_DIR = "api/rust"
 
 #: The file of ``target/doc0`` that records what the pages there were made from.
 STAMP_FILE = "stamp"
+
+#: The file of ``target/doc0`` locked while the pages are made and copied.
+LOCK_FILE = "lock"
 
 #: Cargo target kinds that rustdoc documents as a library.
 LIBRARY_KINDS = {"lib", "rlib", "proc-macro"}
@@ -225,12 +236,16 @@ class CargoAdapter:
     def watch(self) -> Watch:
         """
         The directories of the documented crates (their sources and
-        ``Cargo.toml``), but not ``target/``. ``doc0 serve`` rebuilds the
+        ``Cargo.toml``), but not ``target/``, plus the ``Cargo.toml`` of the
+        project root and of every other workspace member (not their sources). ``doc0 serve`` rebuilds the
         rustdoc pages after each Sphinx build (``post_build``).
         """
-        return Watch(
-            paths=[crate.path for crate in self.crates()], ignore=r"/target/", post_build=True
-        )
+        paths = [crate.path for crate in self.crates()]
+        manifests = [self.root / "Cargo.toml"]
+        if self._is_workspace_root():
+            manifests += [Path(package["manifest_path"]) for package in self._metadata()["packages"]]
+        paths += [manifest for manifest in dict.fromkeys(manifests) if manifest.parent not in paths]
+        return Watch(paths=paths, ignore=r"/target/", post_build=True)
 
     def post_build(self, build_dir: Path) -> int:
         """
@@ -264,25 +279,28 @@ class CargoAdapter:
         ]  # fmt: skip
         for crate in crates:
             command += ["-p", crate.package]
-        # rustdoc merges what it writes with what is in doc/ (the crate list,
-        # the search index), so a crate documented by an earlier run (now
-        # private, say) or pages made with another look must be deleted.
-        stamp_file = target / STAMP_FILE
-        stamp = _stamp(crates, stylesheet, back_bar)
-        if not (target / "doc").is_dir() or _read_text(stamp_file) != stamp:
-            shutil.rmtree(target / "doc", ignore_errors=True)
-            stamp_file.unlink(missing_ok=True)
-        status = self._run(command)
-        if status:
-            return status
-        stamp_file.write_text(stamp, encoding="utf-8")
-        if not (target / "doc").is_dir():
-            raise Doc0Error("cargo doc produced no documentation for the crates of the project")
+        # Held until the pages are copied: a ``doc0 build`` and the
+        # post-build command of ``doc0 serve`` must not mix their pages.
+        with _locked(target / LOCK_FILE):
+            # rustdoc merges what it writes with what is in doc/ (the crate list,
+            # the search index), so a crate documented by an earlier run (now
+            # private, say) or pages made with another look must be deleted.
+            stamp_file = target / STAMP_FILE
+            stamp = _stamp(crates, stylesheet, back_bar)
+            if not (target / "doc").is_dir() or _read_text(stamp_file) != stamp:
+                shutil.rmtree(target / "doc", ignore_errors=True)
+                stamp_file.unlink(missing_ok=True)
+            status = self._run(command)
+            if status:
+                return status
+            stamp_file.write_text(stamp, encoding="utf-8")
+            if not (target / "doc").is_dir():
+                raise Doc0Error("cargo doc produced no documentation for the crates of the project")
 
-        destination = build_dir / RUST_API_DIR
-        shutil.rmtree(destination, ignore_errors=True)
-        shutil.copytree(target / "doc", destination)
-        shutil.copytree(FONTS_DIR, destination / FONTS_DESTINATION)
+            destination = build_dir / RUST_API_DIR
+            shutil.rmtree(destination, ignore_errors=True)
+            shutil.copytree(target / "doc", destination)
+            shutil.copytree(FONTS_DIR, destination / FONTS_DESTINATION)
         return 0
 
     def test(self, *, strict: bool) -> int:
@@ -393,7 +411,28 @@ def _stamp(crates: list[Crate], stylesheet: Path, back_bar: Path) -> str:
     for part in (stylesheet.read_bytes(), back_bar.read_bytes()):
         digest.update(part)
     crate_names = ",".join(sorted(crate.package for crate in crates))
-    return f"{module_version('doc-zero')}\n{crate_names}\n{digest.hexdigest()}\n"
+    try:
+        doc0_version = module_version("doc-zero")
+    except PackageNotFoundError:  # run from a source checkout, not installed
+        doc0_version = "unknown"
+    return f"{doc0_version}\n{crate_names}\n{digest.hexdigest()}\n"
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """
+    Hold an exclusive lock on the file ``path`` (created if missing), which
+    other processes wait for. Without ``fcntl`` (Windows), there is no lock.
+    """
+    if fcntl is None:  # pragma: no cover - Windows
+        yield
+        return
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _read_text(path: Path) -> str | None:

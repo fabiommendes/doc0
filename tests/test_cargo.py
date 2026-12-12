@@ -465,7 +465,7 @@ def test_watch_lists_the_crate_directories_and_ignores_target(tmp_path, caplog):
 
     watch = Doc0.load(tmp_path).adapter.watch()
 
-    assert watch.paths == [tmp_path / "alpha", tmp_path / "macros"]
+    assert watch.paths[:2] == [tmp_path / "alpha", tmp_path / "macros"]
     assert re.search(watch.ignore, str(tmp_path / "alpha" / "target" / "doc0" / "x.html"))
     assert not re.search(watch.ignore, str(tmp_path / "alpha" / "src" / "lib.rs"))
     assert watch.post_build
@@ -754,7 +754,10 @@ def test_post_build_makes_the_pages_again_when_the_documented_crates_change(tmp_
 def test_post_build_makes_the_pages_again_when_the_stylesheet_changes(
     tmp_path, fake_cargo, monkeypatch
 ):
-    """Cargo sees the path of --extend-css, not its content."""
+    """
+    Cargo sees the path of --extend-css, not its content. Exception to the
+    public-API rule: only a patched stylesheet can show the stamp depends on it.
+    """
     make_crate(tmp_path)
     doc = Doc0.load(tmp_path)
     doc.adapter.post_build(doc.build_dir)
@@ -767,6 +770,10 @@ def test_post_build_makes_the_pages_again_when_the_stylesheet_changes(
 
 
 def test_post_build_makes_the_pages_again_when_the_back_bar_changes(tmp_path, fake_cargo, monkeypatch):
+    """
+    Exception to the public-API rule: only a patched stylesheet, back bar or
+    doc0 version can show that the stamp depends on them.
+    """
     make_crate(tmp_path)
     doc = Doc0.load(tmp_path)
     doc.adapter.post_build(doc.build_dir)
@@ -782,6 +789,10 @@ def test_post_build_makes_the_pages_again_when_the_back_bar_changes(tmp_path, fa
 
 
 def test_post_build_makes_the_pages_again_when_doc0_is_upgraded(tmp_path, fake_cargo, monkeypatch):
+    """
+    Exception to the public-API rule: only a patched stylesheet, back bar or
+    doc0 version can show that the stamp depends on them.
+    """
     make_crate(tmp_path)
     doc = Doc0.load(tmp_path)
     doc.adapter.post_build(doc.build_dir)
@@ -794,6 +805,10 @@ def test_post_build_makes_the_pages_again_when_doc0_is_upgraded(tmp_path, fake_c
 
 
 def test_post_build_after_a_cargo_failure_makes_the_pages_again(tmp_path, fake_cargo, monkeypatch):
+    """
+    Exception to the public-API rule: only a patched stylesheet, back bar or
+    doc0 version can show that the stamp depends on them.
+    """
     make_crate(tmp_path)
     doc = Doc0.load(tmp_path)
     doc.adapter.post_build(doc.build_dir)
@@ -821,6 +836,77 @@ def test_post_build_recreates_missing_pages_even_with_an_unchanged_stamp(tmp_pat
     assert (doc.build_dir / "api" / "rust" / "alpha_lib" / "index.html").is_file()
 
 
+def test_watch_also_lists_the_manifests_of_the_workspace_but_not_the_sources_of_other_members(tmp_path):
+    make_workspace(tmp_path)
+
+    paths = Doc0.load(tmp_path).adapter.watch().paths
+
+    # alpha and macros are documented (their directories); beta and tool are
+    # not, so only their Cargo.toml is watched, besides the one of the root.
+    assert paths == [
+        tmp_path / "alpha",
+        tmp_path / "macros",
+        tmp_path / "Cargo.toml",
+        tmp_path / "beta" / "Cargo.toml",
+        tmp_path / "tool" / "Cargo.toml",
+    ]
+
+
+def test_watch_of_a_crate_in_a_workspace_above_it_has_no_manifest_of_the_other_members(tmp_path):
+    make_workspace(tmp_path)
+
+    paths = Doc0.load(tmp_path / "alpha").adapter.watch().paths
+
+    assert paths == [tmp_path / "alpha"]
+
+
+def test_a_second_post_build_waits_for_the_first_to_finish(tmp_path, fake_cargo):
+    """
+    ``doc0 build`` and the post-build command of ``doc0 serve`` are separate
+    processes: they share a lock file. Exception to the public-API rule: the
+    lock is held by hand, as the other process would.
+    """
+    import fcntl
+    import threading
+
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    finished = threading.Event()
+
+    def second() -> None:
+        doc.adapter.post_build(doc.build_dir)
+        finished.set()
+
+    with (tmp_path / "target" / "doc0" / "lock").open("a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        thread = threading.Thread(target=second)
+        thread.start()
+        assert not finished.wait(0.5)
+        fcntl.flock(other, fcntl.LOCK_UN)
+    thread.join(timeout=20)
+
+    assert finished.is_set()
+
+
+def test_post_build_works_when_doc0_is_not_installed(tmp_path, fake_cargo, monkeypatch):
+    """
+    A source checkout has no installed metadata. Exception to the public-API
+    rule: the lookup of the doc0 version is patched to fail.
+    """
+    from importlib.metadata import PackageNotFoundError
+
+    def missing(name: str) -> str:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("doc0.cargo.module_version", missing)
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+
+    assert doc.adapter.post_build(doc.build_dir) == 0
+    assert (tmp_path / "target" / "doc0" / "stamp").read_text().startswith("unknown\n")
+
+
 def test_serve_rebuilds_the_rustdoc_after_each_sphinx_rebuild(tmp_path, fake_sphinx, fake_cargo):
     make_workspace(tmp_path)
     doc = Doc0.load(tmp_path)
@@ -829,7 +915,8 @@ def test_serve_rebuilds_the_rustdoc_after_each_sphinx_rebuild(tmp_path, fake_sph
 
     (argv,) = fake_sphinx["serve"].calls
     watched = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--watch"]
-    assert watched == [str(tmp_path / "alpha"), str(tmp_path / "macros")]
+    assert watched[:2] == [str(tmp_path / "alpha"), str(tmp_path / "macros")]
+    assert str(tmp_path / "Cargo.toml") in watched
     post_build = shlex.split(argv[argv.index("--post-build") + 1])
     assert post_build[1:] == ["-P", "-m", "doc0", "post-build", "--root", str(tmp_path)]
     # The output dir (where the pages are copied) is ignored by sphinx-autobuild,
