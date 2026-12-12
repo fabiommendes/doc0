@@ -40,6 +40,46 @@ def test_load_builds_doc_root_under_docs_by_default(tmp_path):
     assert doc.theme == "alabaster"
 
 
+@pytest.mark.parametrize(
+    "tool",
+    [
+        pytest.param("tool = 1\n", id="tool-not-a-table"),
+        pytest.param('[tool]\ndoc-zero = "rtd"\n', id="doc-zero-not-a-table"),
+    ],
+)
+def test_load_ignores_a_malformed_doc0_table(tmp_path, caplog, tool):
+    """
+    A malformed ``[tool]`` never breaks ``load``: the theme falls back to
+    the default, and a ``doc-zero`` key that isn't a table is reported.
+    """
+    write(tmp_path / "pyproject.toml", tool + '[project]\nname = "acme"\n')
+
+    assert Doc0.load(tmp_path).theme == "alabaster"
+    assert Doc0.load(tmp_path, theme="rtd").theme == "sphinx_rtd_theme"
+    assert ("expected a table" in caplog.text) == ("doc-zero" in tool)
+
+
+def test_pyproject_is_the_python_projects_manifest(tmp_path):
+    make_pyproject_toml(tmp_path, name="acme", build_backend=None)
+
+    assert Doc0.load(tmp_path).pyproject.name == "acme"
+
+
+def test_pyproject_fails_for_a_project_in_another_language(tmp_path):
+    """
+    ``Doc0`` accepts any language adapter; only Python projects have a
+    pyproject.toml. No other adapter exists yet, so a stub stands in.
+    """
+
+    class OtherLanguage:
+        root = tmp_path
+
+    doc = Doc0(adapter=OtherLanguage(), doc_root=tmp_path / "docs", theme="alabaster")  # type: ignore[arg-type]
+
+    with pytest.raises(Doc0Error, match="not a Python project"):
+        doc.pyproject
+
+
 def test_load_accepts_custom_docs_dir_and_theme(tmp_path):
     make_pyproject_toml(tmp_path, name="acme", build_backend=None)
 

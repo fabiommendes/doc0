@@ -6,7 +6,7 @@ Internal module: not re-exported from ``doc0``.
 
 from __future__ import annotations
 
-from .pyproject import PyProject
+from .project import ProjectConfig
 from .util import validate_theme
 
 #: Sphinx theme aliases doc0 accepts, and the default theme's alias.
@@ -30,14 +30,15 @@ class ThemeError(ValueError):
     """
 
 
-def resolve_theme(cli_theme: str | None, pyproject: PyProject) -> str:
+def resolve_theme(cli_theme: str | None, config: ProjectConfig) -> str:
     """
     Resolve the Sphinx theme name to use.
 
     Precedence: ``cli_theme`` if it is not None (an empty string counts as
-    given), else the ``[tool.doc-zero] theme`` key in pyproject.toml, else
-    ``DEFAULT_THEME``. Only the chosen value is validated -- an unused
-    pyproject value is never inspected, even if it would be invalid.
+    given), else the ``theme`` key of the project's doc0 configuration
+    (``[tool.doc-zero] theme`` in pyproject.toml), else ``DEFAULT_THEME``.
+    Only the chosen value is validated -- an unused configured value is
+    never inspected, even if it would be invalid.
 
     The chosen value must be a string that passes ``validate_theme``,
     otherwise a ``ThemeError`` is raised naming the bad value and its
@@ -50,11 +51,8 @@ def resolve_theme(cli_theme: str | None, pyproject: PyProject) -> str:
         value: object = cli_theme
         source = "--theme"
     else:
-        # Read the raw value ourselves (no `type=` assertion) so an invalid
-        # type doesn't raise PyProject.get's TypeError before we can report
-        # a proper ThemeError.
-        value = pyproject.get("tool.doc-zero.theme", default=DEFAULT_THEME)
-        source = "[tool.doc-zero] theme in pyproject.toml"
+        value = config.values.get("theme", DEFAULT_THEME)
+        source = config.describe("theme")
 
     if not isinstance(value, str):
         raise ThemeError(f"Invalid theme {value!r} from {source}: expected a string.")

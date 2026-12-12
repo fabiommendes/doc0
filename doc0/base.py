@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import doctest
-import inspect
-import os
 import re
 import shlex
 import sys
@@ -10,15 +7,15 @@ from dataclasses import dataclass, field
 from importlib.metadata import version as module_version
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Iterable, Iterator, TypedDict
+from typing import Any, Iterator, TypedDict
 
 from .errors import Doc0Error
-from .exports import parse_export_sections, parse_reexport_sections
-from .module import Module, ModuleSpec, find_public_modules
+from .project import LanguageAdapter, ProjectMetadata
 from .pyproject import PyProject
+from .python import PythonAdapter
 from .readme import readme_body
 from .theme import DOC0_THEME, resolve_theme
-from .tree import GENERATED_MARKER, DocFile, DocTree, WritePolicy
+from .tree import GENERATED_NOTICE, DocFile, DocTree, WritePolicy
 from .util import first_existing
 
 log = getLogger(__name__)
@@ -44,8 +41,6 @@ README_PLACEHOLDER = (
     "This is the documentation for {name}. "
     "Please include a README.md file in the documentation root directory."
 )
-GENERATED_NOTICE = f"{GENERATED_MARKER}: do not edit, changes are overwritten."
-
 #: Files ``doc0 init`` regenerates, ignored by git (see ``docs/.gitignore``).
 GITIGNORE_TEMPLATE = f"""\
 # {GENERATED_NOTICE}
@@ -64,7 +59,7 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    python: "3.13"{rust}
+    python: "3.13"{tools}
   # doc0 generates the Sphinx project and builds it: Read the Docs only
   # hosts the result. Installing the project lets doc0 import it.
   commands:
@@ -86,10 +81,6 @@ _LEGACY_INDEX = (
     r"Welcome to the .* documentation!\n=+\n\.\. mdinclude:: _readme\.md\n\n\n"
     r"Table of contents\n-+\n\n\.\. toctree::\n   :maxdepth: 3\n\n(?:   \S+\n?)*\Z"
 )
-_LEGACY_API = (
-    r"(?P<name>[\w.]+)\n=+\n\n\.\. automodule:: (?P=name)\n",
-    r"Modules\n=======\n\n\.\. toctree::\n   :maxdepth: 2\n   :caption: Contents:\n",
-)
 
 
 @dataclass
@@ -98,8 +89,8 @@ class Doc0:
     The root type representing the documentation of your project.
     """
 
-    #: The pyproject.toml file for the project.
-    pyproject: PyProject
+    #: The project, seen through the adapter of its language.
+    adapter: LanguageAdapter
 
     #: Base location for the documentation assets
     doc_root: Path
@@ -131,14 +122,12 @@ class Doc0:
         Raises ``Doc0Error`` if the project has no pyproject.toml.
         """
         root = root or Path.cwd()
-        if not (root / "pyproject.toml").is_file():
-            raise Doc0Error(f"No pyproject.toml found in {root}: is this a Python project root?")
-        pyproject = PyProject(root=root)
-        resolved_theme = resolve_theme(theme, pyproject)
+        adapter = detect_adapter(root)
+        resolved_theme = resolve_theme(theme, adapter.config())
 
         return Doc0(
             doc_root=root / docs,
-            pyproject=pyproject,
+            adapter=adapter,
             theme=resolved_theme,
             strict=strict,
         )
@@ -148,7 +137,18 @@ class Doc0:
         """
         The root of the project.
         """
-        return self.pyproject.root
+        return self.adapter.root
+
+    @property
+    def pyproject(self) -> PyProject:
+        """
+        The pyproject.toml of a Python project.
+
+        Raises ``Doc0Error`` for projects in other languages.
+        """
+        if isinstance(self.adapter, PythonAdapter):
+            return self.adapter.pyproject
+        raise Doc0Error(f"{self.root} is not a Python project")
 
     @property
     def build_dir(self) -> Path:
@@ -173,24 +173,25 @@ class Doc0:
         the docs folder) and imports its public modules, which runs their
         top-level code.
         """
-        pyproject = self.pyproject
         root = self.root
         doc_root = self.doc_root
 
-        roots = pyproject.find_root_modules()
-        public_modules = find_public_modules(roots, strict=self.strict)
+        api = self.adapter.api(doc_root, theme=self.theme, strict=self.strict)
+        metadata = self.adapter.metadata()
 
-        conf = Conf.from_pyproject(pyproject, theme=self.theme, license_text=_read_license(root))
-        conf.sys_path = _sys_path_entries(roots, doc_root)
-        conf.modules = [module.name for module in public_modules]
+        conf = Conf.from_metadata(metadata, theme=self.theme, license_text=_read_license(root))
+        conf.sys_path = api.sys_path
+        conf.modules = api.modules
         index = Index(
-            name=pyproject.name,
+            # Known quirk, kept on purpose: a project without a name gets
+            # "Welcome to the None documentation!".
+            name=str(metadata.name),
             tutorials=_select_diataxis_entry(doc_root, "tutorial"),
             how_to_guides=_select_diataxis_entry(doc_root, "how-to-guide"),
             user_guides=_select_diataxis_entry(doc_root, "user-guide"),
             explanations=_select_diataxis_entry(doc_root, "explanation"),
             concepts=_select_diataxis_entry(doc_root, "concept"),
-            api_modules=[module.name for module in public_modules],
+            api_modules=api.modules,
         )
 
         rst_notice = f".. {GENERATED_NOTICE}\n\n"
@@ -202,17 +203,11 @@ class Doc0:
                 rst_notice + index.render() + "\n", legacy_signature=_LEGACY_INDEX
             ),
             doc_root / "_readme.md": DocFile(
-                f"<!-- {GENERATED_NOTICE} -->\n\n{_readme_content(pyproject)}",
+                f"<!-- {GENERATED_NOTICE} -->\n\n{_readme_content(metadata)}",
                 legacy_signature="",
             ),
-            doc_root / "api" / "_index.rst": DocFile(
-                rst_notice + render_modules_index(public_modules) + "\n"
-            ),
+            **api.files,
         }
-        for module in public_modules:
-            files[doc_root / "api" / f"{module.name}.rst"] = DocFile(
-                rst_notice + module.render(summary=self.theme == DOC0_THEME) + "\n"
-            )
 
         docs_rel = doc_root.relative_to(root).as_posix()
         files[doc_root / "requirements.txt"] = DocFile(
@@ -225,7 +220,7 @@ class Doc0:
         files[root / ".readthedocs.yml"] = DocFile(
             READTHEDOCS_TEMPLATE.format(
                 docs=docs_rel,
-                rust='\n    rust: "latest"' if any(spec.extension for spec in roots) else "",
+                tools="".join(f'\n    {tool}: "{version}"' for tool, version in api.rtd_tools.items()),
             ),
             policy=WritePolicy.IF_MISSING,
             alternatives=(root / ".readthedocs.yaml",),
@@ -234,7 +229,7 @@ class Doc0:
         return DocTree(
             files=files,
             dirs=[doc_root / "_static"],
-            owned_dirs={doc_root / "api": _LEGACY_API},
+            owned_dirs=api.owned_dirs,
         )
 
     def build(self, *, force: bool = False) -> int:
@@ -271,45 +266,24 @@ class Doc0:
         if self.strict:
             init_command.append("--strict")
             args += ["-W", "--keep-going"]
-        for spec in self.pyproject.find_root_modules():
-            args += ["--watch", str(spec.path)]
+        watch = self.adapter.watch()
+        for path in watch.paths:
+            args += ["--watch", str(path)]
         # The pre-build command writes the API pages: watching them would
         # rebuild twice for each source change.
         args += ["--ignore", str(self.doc_root / "api")]
-        args += ["--re-ignore", r"__pycache__|\.pyc$"]
+        args += ["--re-ignore", watch.ignore]
         args += ["--pre-build", shlex.join(init_command)]
         main(args)
 
     def test(self) -> int:
         """
-        Run the doctests of every documented module, including those of
-        objects a module documents but defines elsewhere in the project
-        (e.g. re-exports from a private module). Objects re-exported from
-        other packages are not tested.
+        Run the project's documentation tests: for Python, the doctests of
+        every documented module (see ``PythonAdapter.test``).
 
-        Failures are printed. Returns 0 if every doctest passed, 1
-        otherwise.
+        Failures are printed. Returns 0 if every test passed, 1 otherwise.
         """
-        finder = doctest.DocTestFinder()
-        runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-        seen: set[tuple[str | None, int | None, str | None]] = set()
-        roots = self.pyproject.find_root_modules()
-        project = {spec.name for spec in roots}
-
-        for module in find_public_modules(roots, strict=self.strict):
-            for test in _module_doctests(finder, module, project):
-                key = (test.filename, test.lineno, test.docstring)
-                if test.examples and key not in seen:
-                    seen.add(key)
-                    runner.run(test)
-
-        results = runner.summarize(verbose=False)
-        if not results.attempted:
-            print("doc0: no doctests found")
-        else:
-            passed = results.attempted - results.failed
-            print(f"doc0: {passed} doctests passed, {results.failed} failed")
-        return 1 if results.failed else 0
+        return self.adapter.test(strict=self.strict)
 
 
 @dataclass
@@ -394,39 +368,28 @@ class Conf:
     links: list[tuple[str, str]] = field(default_factory=list)
 
     @staticmethod
-    def from_pyproject(
-        pyproject: PyProject,
+    def from_metadata(
+        metadata: ProjectMetadata,
         /,
         *,
         theme: str,
         license_text: str | None = None,
     ) -> Conf:
         """
-        Create a Conf object from a PyProject object and (optionally) the
+        Create a Conf object from the project metadata and (optionally) the
         text of the project's LICENSE file.
 
-        The first pyproject author's name/email are used, if any. The year
-        and, absent a pyproject author name, the author name are taken from
-        the LICENSE's copyright notice, if one can be found. A LICENSE
-        without a recognizable copyright notice is not an error: the year is
-        simply omitted and the author falls back to "unknown author" at
-        render time.
+        The first author's name/email are used, if any. The year and, absent
+        an author name, the author name are taken from the LICENSE's
+        copyright notice, if one can be found. A LICENSE without a
+        recognizable copyright notice is not an error: the year is simply
+        omitted and the author falls back to "unknown author" at render time.
         """
-        author: str | None = None
-        email: str | None = None
+        author, email = metadata.authors[0] if metadata.authors else (None, None)
         year: int | None = None
 
-        # Extract author information from the pyproject.toml file. PEP 621
-        # allows authors with only a name or only an email.
-        try:
-            author_data = pyproject.authors[0]
-            author = author_data.get("name")
-            email = author_data.get("email")
-        except (TypeError, IndexError, AttributeError):  # no authors, or invalid data
-            pass
-
-        # Read the year (and, absent a pyproject author, the author) from
-        # the Copyright notice in the LICENSE file.
+        # Read the year (and, absent an author, the author) from the
+        # Copyright notice in the LICENSE file.
         if license_text is not None:
             try:
                 copyright = find_copyright(license_text)
@@ -436,21 +399,14 @@ class Conf:
             except ValueError:
                 pass
 
-        release = pyproject.get("project.version")
-        urls = pyproject.get("project.urls")
-        links = (
-            [(label, url) for label, url in urls.items() if isinstance(url, str)]
-            if isinstance(urls, dict)
-            else []
-        )
         return Conf(
-            project=pyproject.name,
+            project=metadata.name,
             author=author,
             email=email,
             year=year,
-            release=release if isinstance(release, str) else None,
+            release=metadata.version,
             theme=theme,
-            links=links,
+            links=list(metadata.links),
         )
 
     def render(self) -> str:
@@ -540,24 +496,6 @@ def find_copyright(src: str) -> Copyright:
     raise ValueError("Copyright notice not found")
 
 
-def render_modules_index(modules: Iterable[Module]) -> str:
-    """
-    Render the index.rst file for the API documentation.
-    """
-    lines = [
-        "Modules",
-        "=======",
-        "",
-        ".. toctree::",
-        "   :maxdepth: 2",
-        "   :caption: Contents:",
-        "",
-    ]
-    for module in modules:
-        lines.append(f"   {module.name}")
-    return "\n".join(lines)
-
-
 def _select_diataxis_entry(doc_root: Path, name: str, plural: str | None = None) -> str | None:
     """
     Return the Sphinx document name of the first existing diataxis entry
@@ -576,45 +514,6 @@ def _select_diataxis_entry(doc_root: Path, name: str, plural: str | None = None)
 
     page = first_existing([doc_root / f"{name}.rst", doc_root / f"{name}.md"])
     return page.stem if page else None
-
-
-def _sys_path_entries(roots: Iterable[ModuleSpec], doc_root: Path) -> list[str]:
-    """
-    The import roots of the root modules, relative to ``doc_root`` and in
-    POSIX form, without duplicates. Modules with a compiled extension are
-    left out: they are imported from the installed environment.
-    """
-    entries = (
-        Path(os.path.relpath(spec.import_root, doc_root)).as_posix()
-        for spec in roots
-        if spec.extension is None
-    )
-    return list(dict.fromkeys(entries))
-
-
-def _module_doctests(
-    finder: doctest.DocTestFinder, module: Module, project: set[str]
-) -> list[doctest.DocTest]:
-    """
-    The doctests of ``module`` and of the classes and functions its page
-    documents that are defined in other modules of the project, whose
-    top-level packages are ``project``.
-    """
-    tests = finder.find(module.module, module.name)
-    sections = parse_export_sections(module.source_path, module.module)
-    if sections is None:
-        sections = parse_reexport_sections(module.source_path, module.module)
-    for section in sections or []:
-        for name in section.names:
-            obj = getattr(module.module, name, None)
-            if not (inspect.isclass(obj) or inspect.isroutine(obj)):
-                continue
-            home = inspect.getmodule(obj)
-            if home is None or home is module.module:
-                continue
-            if home.__name__.partition(".")[0] in project:
-                tests += finder.find(obj, f"{module.name}.{name}", module=home)
-    return tests
 
 
 def _sphinx_runs_on_committed_files(root: Path) -> bool:
@@ -644,24 +543,32 @@ def _read_license(root: Path) -> str | None:
     return license_path.read_text() if license_path else None
 
 
-def _readme_content(pyproject: PyProject) -> str:
+def detect_adapter(root: Path) -> LanguageAdapter:
+    """
+    The language adapter for the project at ``root``, from its manifest.
+
+    Raises ``Doc0Error`` if no supported manifest is found.
+    """
+    if (root / "pyproject.toml").is_file():
+        return PythonAdapter.from_root(root)
+    raise Doc0Error(f"No pyproject.toml found in {root}: is this a Python project root?")
+
+
+def _readme_content(metadata: ProjectMetadata) -> str:
     """
     Compute the content of ``_readme.md`` from the project's README.
 
-    The README is the Markdown file in pyproject's ``readme`` field (a path
-    or a table with a ``file`` key), else ``README.md``. If there is none,
-    a placeholder mentioning the project name is used. Otherwise, see
+    The README is the Markdown file the manifest declares (for Python, the
+    ``readme`` field of pyproject.toml), else ``README.md``. If there is
+    none, a placeholder mentioning the project name is used. Otherwise, see
     ``readme_body`` for what is kept.
     """
-    root = pyproject.root
-    field_value = pyproject.get("project.readme")
-    if isinstance(field_value, dict):
-        field_value = field_value.get("file")
-    candidates = [root / "README.md"]
-    if isinstance(field_value, str) and field_value.lower().endswith(".md"):
-        candidates.insert(0, root / field_value)
+    candidates = [metadata.root / "README.md"]
+    if metadata.readme is not None:
+        candidates.insert(0, metadata.readme)
 
     readme_path = first_existing(candidates)
     if readme_path is None:
-        return README_PLACEHOLDER.format(name=pyproject.name)
+        # Same quirk as the index title: no name gives "None".
+        return README_PLACEHOLDER.format(name=metadata.name)
     return readme_body(readme_path.read_text())
