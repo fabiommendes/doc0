@@ -641,10 +641,11 @@ def test_the_rustdoc_stylesheet_fails_loudly_without_the_palette_markers(tmp_pat
     drop the palette markers.
     """
     import doc0.cargo
+    import doc0.embed
 
     broken = tmp_path / "doc0.css"
     broken.write_text(":root { --doc0-bg: red; }")
-    monkeypatch.setattr(doc0.cargo, "THEME_CSS", broken)
+    monkeypatch.setattr(doc0.embed, "THEME_CSS", broken)
 
     with pytest.raises(ValueError, match="palette"):
         doc0.cargo.rustdoc_css()
@@ -797,7 +798,7 @@ def test_post_build_makes_the_pages_again_when_doc0_is_upgraded(tmp_path, fake_c
     doc = Doc0.load(tmp_path)
     doc.adapter.post_build(doc.build_dir)
     marker = pages_marker(tmp_path)
-    monkeypatch.setattr("doc0.cargo.module_version", lambda name: "99.0.0")
+    monkeypatch.setattr("doc0.embed.module_version", lambda name: "99.0.0")
 
     doc.adapter.post_build(doc.build_dir)
 
@@ -899,7 +900,7 @@ def test_post_build_works_when_doc0_is_not_installed(tmp_path, fake_cargo, monke
     def missing(name: str) -> str:
         raise PackageNotFoundError(name)
 
-    monkeypatch.setattr("doc0.cargo.module_version", missing)
+    monkeypatch.setattr("doc0.embed.module_version", missing)
     make_crate(tmp_path)
     doc = Doc0.load(tmp_path)
 

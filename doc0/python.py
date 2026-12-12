@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .exports import parse_export_sections, parse_reexport_sections
 from .module import Module, ModuleSpec, find_public_modules
-from .project import ApiDocs, Author, ProjectConfig, ProjectMetadata, Watch
+from .project import ApiDocs, Author, ProjectConfig, ProjectMetadata, ReadTheDocs, Watch
 from .pyproject import PyProject
 from .theme import DOC0_THEME
 from .tree import GENERATED_NOTICE, DocFile
@@ -120,7 +120,7 @@ class PythonAdapter:
             entry="api/_index" if public_modules else None,
             sys_path=_sys_path_entries(roots, doc_root),
             # Installing a project with a compiled extension builds it.
-            rtd_tools={"rust": "latest"} if any(spec.extension for spec in roots) else {},
+            rtd=ReadTheDocs(tools={"rust": "latest"} if any(spec.extension for spec in roots) else {}),
         )
 
     def watch(self) -> Watch:

@@ -64,7 +64,7 @@ build:
   # doc0 generates the Sphinx project and builds it: Read the Docs only
   # hosts the result.{import_note}
   commands:
-    - python -m pip install -r {docs}/requirements.txt{project}
+    - python -m pip install -r {docs}/requirements.txt{project}{commands}
     - python -P -m doc0 build
     - mkdir -p $READTHEDOCS_OUTPUT
     - cp -r dist/docs $READTHEDOCS_OUTPUT/html
@@ -184,6 +184,7 @@ class Doc0:
         conf.sys_path = api.sys_path
         conf.modules = api.modules
         conf.external = list(api.external)
+        conf.api_title = api.nav_title
         index = Index(
             # Known quirk, kept on purpose: a project without a name gets
             # "Welcome to the None documentation!".
@@ -222,13 +223,14 @@ class Doc0:
         files[root / ".readthedocs.yml"] = DocFile(
             READTHEDOCS_TEMPLATE.format(
                 docs=docs_rel,
-                project=" ." if api.rtd_install_project else "",
+                project=" ." if api.rtd.install_project else "",
                 import_note=(
                     " Installing the project lets doc0 import it."
-                    if api.rtd_install_project
+                    if api.rtd.install_project
                     else ""
                 ),
-                tools="".join(f'\n    {tool}: "{version}"' for tool, version in api.rtd_tools.items()),
+                commands="".join(f"\n    - {command}" for command in api.rtd.commands),
+                tools="".join(f'\n    {tool}: "{version}"' for tool, version in api.rtd.tools.items()),
             ),
             policy=WritePolicy.IF_MISSING,
             alternatives=(root / ".readthedocs.yaml",),
@@ -392,6 +394,9 @@ class Conf:
     #: API pages outside Sphinx (rustdoc), for the doc0 theme navigation.
     external: list[NavLink] = field(default_factory=list)
 
+    #: Title of the API group in the doc0 theme navigation.
+    api_title: str = "Modules"
+
     #: Whether the doc0 theme reads a missing version from the installed
     #: distribution.
     read_installed_version: bool = False
@@ -490,6 +495,8 @@ class Conf:
         yield "html_context = {"
         yield f"    'doc0_modules': {self.modules!r},"
         yield f"    'doc0_links': {[list(link) for link in self.links]!r},"
+        if self.api_title != "Modules":
+            yield f"    'doc0_api_title': {self.api_title!r},"
         if self.external:
             yield f"    'doc0_external': {[list(link) for link in self.external]!r},"
         yield "}"

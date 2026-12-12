@@ -3,7 +3,7 @@ What doc0 needs to know about a project, independent of its language.
 
 Internal module: not re-exported from ``doc0``. ``Doc0`` talks to a project
 only through a ``LanguageAdapter``: the adapter reads the language's
-manifest (``pyproject.toml`` today) and produces the neutral data below.
+manifest (``pyproject.toml``, ``Cargo.toml``) and produces the neutral data below.
 See ``dev/rfc/suporte-a-outras-linguagens-arquitetura-comum.md``.
 """
 
@@ -21,6 +21,7 @@ __all__ = [
     "NavLink",
     "ProjectMetadata",
     "ProjectConfig",
+    "ReadTheDocs",
     "ApiDocs",
     "Watch",
     "LanguageAdapter",
@@ -98,6 +99,23 @@ class ProjectConfig:
 
 
 @dataclass
+class ReadTheDocs:
+    """
+    What a project adds to the generated ``.readthedocs.yml``.
+    """
+
+    #: Extra ``build.tools`` (e.g. ``{"rust": "latest"}``).
+    tools: dict[str, str] = field(default_factory=dict)
+
+    #: Whether the build installs the project (``pip install .``).
+    install_project: bool = True
+
+    #: Extra commands, run after ``pip install`` and before
+    #: ``python -P -m doc0 build`` (e.g. ``npm ci``).
+    commands: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ApiDocs:
     """
     The API reference of a project, as Sphinx sources and settings.
@@ -125,11 +143,11 @@ class ApiDocs:
     #: Directories put first on ``sys.path`` by conf.py, relative to it.
     sys_path: list[str] = field(default_factory=list)
 
-    #: Extra Read the Docs ``build.tools`` (e.g. ``{"rust": "latest"}``).
-    rtd_tools: dict[str, str] = field(default_factory=dict)
+    #: Title of the API group in the doc0 theme navigation.
+    nav_title: str = "Modules"
 
-    #: Whether the Read the Docs build installs the project (``pip install .``).
-    rtd_install_project: bool = True
+    #: What the API adds to the Read the Docs configuration.
+    rtd: ReadTheDocs = field(default_factory=ReadTheDocs)
 
 
 class Watch(NamedTuple):

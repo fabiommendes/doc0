@@ -17,6 +17,9 @@ The generated ``conf.py`` hands the theme what only doc0 knows through
     Optional. ``[label, href]`` pairs of API pages that are not Sphinx
     documents (rustdoc output), listed after the modules. ``href`` is
     relative to the root of the output.
+``doc0_api_title``
+    Optional. Title of the API group in the navigation (default
+    ``"Modules"``; ``"Crates"`` for Rust).
 ``doc0_links``
     ``[label, url]`` pairs from ``[project.urls]``.
 """

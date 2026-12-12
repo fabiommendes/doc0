@@ -285,6 +285,49 @@ def test_generate_places_everything_under_a_custom_docs_dir(tmp_path: Path):
     assert "pip install -r site/requirements.txt ." in rtd
 
 
+def test_a_third_language_adapter_shapes_the_navigation_title_and_readthedocs(tmp_path: Path):
+    """
+    No real adapter uses ``ApiDocs.rtd.commands`` or a custom ``nav_title``
+    yet, so a fake adapter stands in.
+    """
+    from doc0.project import ApiDocs, ProjectConfig, ProjectMetadata, ReadTheDocs, Watch
+
+    class Fake:
+        root = tmp_path
+
+        def config(self) -> ProjectConfig:
+            return ProjectConfig(values={}, table="[x]", file="x.toml")
+
+        def metadata(self) -> ProjectMetadata:
+            return ProjectMetadata(root=tmp_path, name="acme")
+
+        def api(self, doc_root: Path, *, theme: str, strict: bool) -> ApiDocs:
+            return ApiDocs(
+                nav_title="Packages",
+                rtd=ReadTheDocs(tools={"node": "22"}, commands=["npm ci", "npm run build"]),
+            )
+
+        def watch(self) -> Watch:
+            return Watch(paths=[], ignore="")
+
+        def test(self, *, strict: bool) -> int:
+            return 0
+
+        def post_build(self, build_dir: Path) -> int:
+            return 0
+
+    doc = Doc0(adapter=Fake(), doc_root=tmp_path / "docs", theme="doc0")  # type: ignore[arg-type]
+    tree = doc.generate()
+
+    conf = tree.files[tmp_path / "docs" / "conf.py"].content
+    assert "'doc0_api_title': 'Packages'" in conf
+    rtd = tree.files[tmp_path / ".readthedocs.yml"].content
+    assert 'node: "22"' in rtd
+    assert (
+        "requirements.txt .\n    - npm ci\n    - npm run build\n    - python -P -m doc0 build" in rtd
+    )
+
+
 # --- API pages and public-module discovery ---------------------------------
 
 

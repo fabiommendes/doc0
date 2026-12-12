@@ -17,22 +17,22 @@ import re
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, field
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as module_version
 from logging import getLogger
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-
+from .embed import copy_fonts, doc0_version, locked, palette_css, read_text, write_if_changed
 from .errors import Doc0Error
-from .project import ApiDocs, Author, NavLink, ProjectConfig, ProjectMetadata, Watch
+from .project import (
+    ApiDocs,
+    Author,
+    NavLink,
+    ProjectConfig,
+    ProjectMetadata,
+    ReadTheDocs,
+    Watch,
+)
 from .tree import GENERATED_NOTICE, DocFile
 
 __all__ = ["CargoAdapter", "Crate"]
@@ -41,16 +41,6 @@ log = getLogger(__name__)
 
 #: The files of the rustdoc look, see ``doc0/_rustdoc``.
 RUSTDOC_DIR = Path(__file__).parent / "_rustdoc"
-
-#: The fonts of the doc0 theme, which the rustdoc stylesheet loads from
-#: ``doc0-fonts/`` next to it.
-FONTS_DIR = Path(__file__).parent / "_sphinx_theme" / "static" / "fonts"
-
-#: Where the fonts go, relative to ``api/rust/``: the ``url()`` of the stylesheet.
-FONTS_DESTINATION = "doc0-fonts"
-
-#: The doc0 theme stylesheet, whose palette rustdoc pages reuse.
-THEME_CSS = Path(__file__).parent / "_sphinx_theme" / "static" / "doc0.css"
 
 #: Where the rustdoc pages go, relative to the HTML output.
 RUST_API_DIR = "api/rust"
@@ -63,10 +53,6 @@ LOCK_FILE = "lock"
 
 #: Cargo target kinds that rustdoc documents as a library.
 LIBRARY_KINDS = {"lib", "rlib", "proc-macro"}
-
-#: Comments around the color palette in ``doc0.css``.
-PALETTE_START = "/* doc0-palette:start */"
-PALETTE_END = "/* doc0-palette:end */"
 
 AUTHOR_RE = re.compile(r"^\s*(?P<name>[^<]*?)\s*(?:<(?P<email>[^>]*)>)?\s*$")
 
@@ -229,8 +215,8 @@ class CargoAdapter:
                 NavLink(crate.name, f"{RUST_API_DIR}/{crate.name}/index.html") for crate in crates
             ],
             entry="api/rust" if crates else None,
-            rtd_tools={"rust": "latest"},
-            rtd_install_project=False,
+            nav_title="Crates",
+            rtd=ReadTheDocs(tools={"rust": "latest"}, install_project=False),
         )
 
     def watch(self) -> Watch:
@@ -267,8 +253,8 @@ class CargoAdapter:
         assets = target / "assets"
         assets.mkdir(parents=True, exist_ok=True)
         # Same flags on every build, so cargo does not see them change.
-        stylesheet = _write_if_changed(assets / "doc0.css", rustdoc_css())
-        back_bar = _write_if_changed(
+        stylesheet = write_if_changed(assets / "doc0.css", rustdoc_css())
+        back_bar = write_if_changed(
             assets / "back-bar.html", (RUSTDOC_DIR / "back-bar.html").read_text(encoding="utf-8")
         )
         flags = ["--extend-css", str(stylesheet), "--html-before-content", str(back_bar)]
@@ -281,13 +267,13 @@ class CargoAdapter:
             command += ["-p", crate.package]
         # Held until the pages are copied: a ``doc0 build`` and the
         # post-build command of ``doc0 serve`` must not mix their pages.
-        with _locked(target / LOCK_FILE):
+        with locked(target / LOCK_FILE):
             # rustdoc merges what it writes with what is in doc/ (the crate list,
             # the search index), so a crate documented by an earlier run (now
             # private, say) or pages made with another look must be deleted.
             stamp_file = target / STAMP_FILE
             stamp = _stamp(crates, stylesheet, back_bar)
-            if not (target / "doc").is_dir() or _read_text(stamp_file) != stamp:
+            if not (target / "doc").is_dir() or read_text(stamp_file) != stamp:
                 shutil.rmtree(target / "doc", ignore_errors=True)
                 stamp_file.unlink(missing_ok=True)
             status = self._run(command)
@@ -300,7 +286,7 @@ class CargoAdapter:
             destination = build_dir / RUST_API_DIR
             shutil.rmtree(destination, ignore_errors=True)
             shutil.copytree(target / "doc", destination)
-            shutil.copytree(FONTS_DIR, destination / FONTS_DESTINATION)
+            copy_fonts(destination)
         return 0
 
     def test(self, *, strict: bool) -> int:
@@ -392,12 +378,7 @@ def rustdoc_css() -> str:
 
     Raises ``ValueError`` if the markers are missing.
     """
-    theme = THEME_CSS.read_text(encoding="utf-8")
-    _, start, rest = theme.partition(PALETTE_START)
-    palette, end, _ = rest.partition(PALETTE_END)
-    if not (start and end):
-        raise ValueError(f"{PALETTE_START} ... {PALETTE_END} not found in {THEME_CSS}")
-    return palette + (RUSTDOC_DIR / "rustdoc.css").read_text(encoding="utf-8")
+    return palette_css((RUSTDOC_DIR / "rustdoc.css").read_text(encoding="utf-8"))
 
 
 def _stamp(crates: list[Crate], stylesheet: Path, back_bar: Path) -> str:
@@ -411,48 +392,7 @@ def _stamp(crates: list[Crate], stylesheet: Path, back_bar: Path) -> str:
     for part in (stylesheet.read_bytes(), back_bar.read_bytes()):
         digest.update(part)
     crate_names = ",".join(sorted(crate.package for crate in crates))
-    try:
-        doc0_version = module_version("doc-zero")
-    except PackageNotFoundError:  # run from a source checkout, not installed
-        doc0_version = "unknown"
-    return f"{doc0_version}\n{crate_names}\n{digest.hexdigest()}\n"
-
-
-@contextmanager
-def _locked(path: Path) -> Iterator[None]:
-    """
-    Hold an exclusive lock on the file ``path`` (created if missing), which
-    other processes wait for. Without ``fcntl`` (Windows), there is no lock.
-    """
-    if fcntl is None:  # pragma: no cover - Windows
-        yield
-        return
-    with path.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _read_text(path: Path) -> str | None:
-    """
-    The content of ``path``, or ``None`` if it does not exist.
-    """
-    try:
-        return path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-
-
-def _write_if_changed(path: Path, content: str) -> Path:
-    """
-    Write ``content`` to ``path`` unless it already has it (keeps the
-    modification time, which cargo watches). Returns ``path``.
-    """
-    if not path.is_file() or path.read_text(encoding="utf-8") != content:
-        path.write_text(content, encoding="utf-8")
-    return path
+    return f"{doc0_version()}\n{crate_names}\n{digest.hexdigest()}\n"
 
 
 def _escape_rst(text: str) -> str:
