@@ -1035,6 +1035,7 @@ def test_serve_initializes_docs_and_invokes_sphinx_autobuild_with_expected_argv(
     assert pre_build[1:] == ["-P", "-m", "doc0", "init", "--root", str(tmp_path), "--theme", "alabaster"]
     assert re.search(argv[argv.index("--re-ignore") + 1], "acme/__pycache__/x.pyc")
     assert argv[argv.index("--ignore") + 1] == str(doc.doc_root / "api")
+    assert "--post-build" not in argv
     assert not fake_sphinx["build"].calls
 
 

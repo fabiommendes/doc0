@@ -141,6 +141,17 @@ def serve(
     _run(lambda: doc.serve(force=force))
 
 
+@app.command(hidden=True)
+def post_build(root: RootOption = None) -> None:
+    """
+    Finish the HTML output of a built site (the rustdoc pages of Cargo
+    projects). Run by `serve` after each rebuild: `build` does it itself.
+    """
+    doc = _run(lambda: _load(root))
+    if status := _run(lambda: doc.adapter.post_build(doc.build_dir)):
+        raise typer.Exit(status)
+
+
 def main() -> None:
     """
     Start the main CLI application for the doc0 package.

@@ -264,6 +264,9 @@ class Doc0:
 
         Besides the docs folder, it watches the project's source modules
         and regenerates the API pages (``doc0 init``) before each rebuild.
+        When the adapter asks for it (Cargo projects), ``doc0 post-build``
+        runs after each rebuild. sphinx-autobuild ignores the output
+        directory, so the pages it copies there do not trigger another build.
         """
         from sphinx_autobuild.__main__ import main
 
@@ -285,6 +288,12 @@ class Doc0:
         args += ["--ignore", str(self.doc_root / "api")]
         args += ["--re-ignore", watch.ignore]
         args += ["--pre-build", shlex.join(init_command)]
+        if watch.post_build:
+            post_build_command = [
+                sys.executable, "-P", "-m", "doc0", "post-build",
+                "--root", str(self.root),
+            ]  # fmt: skip
+            args += ["--post-build", shlex.join(post_build_command)]
         main(args)
 
     def test(self) -> int:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -21,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+import doc0.cargo
 from doc0 import Doc0
 from doc0.base import detect_adapter
 from doc0.cargo import CargoAdapter
@@ -464,8 +466,10 @@ def test_watch_lists_the_crate_directories_and_ignores_target(tmp_path, caplog):
     watch = Doc0.load(tmp_path).adapter.watch()
 
     assert watch.paths == [tmp_path / "alpha", tmp_path / "macros"]
-    assert "target" in watch.ignore
-    assert "does not rebuild the rustdoc pages" in caplog.text
+    assert re.search(watch.ignore, str(tmp_path / "alpha" / "target" / "doc0" / "x.html"))
+    assert not re.search(watch.ignore, str(tmp_path / "alpha" / "src" / "lib.rs"))
+    assert watch.post_build
+    assert not caplog.text
 
 
 def test_test_runs_the_doctests_of_the_workspace_and_returns_0_or_1(tmp_path, fake_cargo, monkeypatch):
@@ -709,6 +713,161 @@ def test_post_build_returns_the_failure_of_cargo_and_copies_nothing(tmp_path, fa
 
     assert doc.adapter.post_build(doc.build_dir) == 101
     assert not (doc.build_dir / "api" / "rust").exists()
+
+
+def pages_marker(tmp_path: Path) -> Path:
+    """A file in the rustdoc output dir that only survives if it is not deleted."""
+    return write(tmp_path / "target" / "doc0" / "doc" / "marker.html", "kept")
+
+
+def test_post_build_keeps_the_pages_when_nothing_the_pages_depend_on_changed(tmp_path, fake_cargo):
+    make_workspace(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    marker = pages_marker(tmp_path)
+
+    doc.adapter.post_build(doc.build_dir)
+
+    # cargo ran again (its own fingerprints skip unchanged crates) ...
+    assert len(fake_cargo.read_text().splitlines()) == 2
+    # ... on the pages of the first run, which the copy to the site includes.
+    assert marker.read_text() == "kept"
+    assert (doc.build_dir / "api" / "rust" / "marker.html").read_text() == "kept"
+
+
+def test_post_build_makes_the_pages_again_when_the_documented_crates_change(tmp_path, fake_cargo):
+    make_workspace(tmp_path)
+    Doc0.load(tmp_path).adapter.post_build(tmp_path / "dist" / "docs")
+    marker = pages_marker(tmp_path)
+    write(
+        tmp_path / "alpha" / "Cargo.toml",
+        '[package]\nname = "alpha-lib"\nversion = "1.2.3"\nedition = "2021"\npublish = false\n',
+    )
+    doc = Doc0.load(tmp_path)
+
+    doc.adapter.post_build(doc.build_dir)
+
+    assert not marker.exists()
+    assert not (doc.build_dir / "api" / "rust" / "marker.html").exists()
+
+
+def test_post_build_makes_the_pages_again_when_the_stylesheet_changes(
+    tmp_path, fake_cargo, monkeypatch
+):
+    """Cargo sees the path of --extend-css, not its content."""
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    marker = pages_marker(tmp_path)
+    monkeypatch.setattr("doc0.cargo.rustdoc_css", lambda: "/* another look */")
+
+    doc.adapter.post_build(doc.build_dir)
+
+    assert not marker.exists()
+
+
+def test_post_build_makes_the_pages_again_when_the_back_bar_changes(tmp_path, fake_cargo, monkeypatch):
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    marker = pages_marker(tmp_path)
+    other = tmp_path / "rustdoc-dir"
+    shutil.copytree(Path(doc0.cargo.RUSTDOC_DIR), other)
+    write(other / "back-bar.html", "<p>other bar</p>")
+    monkeypatch.setattr("doc0.cargo.RUSTDOC_DIR", other)
+
+    doc.adapter.post_build(doc.build_dir)
+
+    assert not marker.exists()
+
+
+def test_post_build_makes_the_pages_again_when_doc0_is_upgraded(tmp_path, fake_cargo, monkeypatch):
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    marker = pages_marker(tmp_path)
+    monkeypatch.setattr("doc0.cargo.module_version", lambda name: "99.0.0")
+
+    doc.adapter.post_build(doc.build_dir)
+
+    assert not marker.exists()
+
+
+def test_post_build_after_a_cargo_failure_makes_the_pages_again(tmp_path, fake_cargo, monkeypatch):
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    monkeypatch.setattr("doc0.cargo.rustdoc_css", lambda: "/* another look */")
+    monkeypatch.setenv("FAKE_STATUS", "101")
+    assert doc.adapter.post_build(doc.build_dir) == 101
+    marker = pages_marker(tmp_path)
+    monkeypatch.delenv("FAKE_STATUS")
+    monkeypatch.undo()
+
+    # The failed run deleted the pages of the first look and recorded no
+    # stamp: the next run must not trust what is left.
+    doc.adapter.post_build(doc.build_dir)
+
+    assert not marker.exists()
+
+
+def test_post_build_recreates_missing_pages_even_with_an_unchanged_stamp(tmp_path, fake_cargo):
+    make_crate(tmp_path)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+    shutil.rmtree(tmp_path / "target" / "doc0" / "doc")
+
+    assert doc.adapter.post_build(doc.build_dir) == 0
+    assert (doc.build_dir / "api" / "rust" / "alpha_lib" / "index.html").is_file()
+
+
+def test_serve_rebuilds_the_rustdoc_after_each_sphinx_rebuild(tmp_path, fake_sphinx, fake_cargo):
+    make_workspace(tmp_path)
+    doc = Doc0.load(tmp_path)
+
+    doc.serve()
+
+    (argv,) = fake_sphinx["serve"].calls
+    watched = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--watch"]
+    assert watched == [str(tmp_path / "alpha"), str(tmp_path / "macros")]
+    post_build = shlex.split(argv[argv.index("--post-build") + 1])
+    assert post_build[1:] == ["-P", "-m", "doc0", "post-build", "--root", str(tmp_path)]
+    # The output dir (where the pages are copied) is ignored by sphinx-autobuild,
+    # and so is target/.
+    assert argv[1] == str(doc.build_dir)
+    assert re.search(argv[argv.index("--re-ignore") + 1], str(tmp_path / "alpha" / "target" / "doc0" / "x"))
+
+
+def test_the_post_build_command_runs_cargo_doc_and_copies_the_pages(tmp_path, fake_cargo):
+    from typer.testing import CliRunner
+
+    from doc0.cli import app
+
+    make_crate(tmp_path)
+
+    result = CliRunner().invoke(app, ["post-build", "--root", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert (tmp_path / "dist" / "docs" / "api" / "rust" / "alpha_lib" / "index.html").is_file()
+
+
+def test_the_post_build_command_exits_with_the_status_of_cargo(tmp_path, fake_cargo, monkeypatch):
+    from typer.testing import CliRunner
+
+    from doc0.cli import app
+
+    make_crate(tmp_path)
+    monkeypatch.setenv("FAKE_STATUS", "101")
+
+    assert CliRunner().invoke(app, ["post-build", "--root", str(tmp_path)]).exit_code == 101
+
+
+def test_the_post_build_command_is_not_listed_in_the_help():
+    from typer.testing import CliRunner
+
+    from doc0.cli import app
+
+    assert "post-build" not in CliRunner().invoke(app, ["--help"]).output
 
 
 @needs_cargo

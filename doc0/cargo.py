@@ -11,12 +11,14 @@ Sphinx only gets a page, ``api/rust.rst``, that links to each crate.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
 import subprocess
 import tomllib
 from dataclasses import dataclass, field
+from importlib.metadata import version as module_version
 from logging import getLogger
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,9 @@ THEME_CSS = Path(__file__).parent / "_sphinx_theme" / "static" / "doc0.css"
 
 #: Where the rustdoc pages go, relative to the HTML output.
 RUST_API_DIR = "api/rust"
+
+#: The file of ``target/doc0`` that records what the pages there were made from.
+STAMP_FILE = "stamp"
 
 #: Cargo target kinds that rustdoc documents as a library.
 LIBRARY_KINDS = {"lib", "rlib", "proc-macro"}
@@ -219,18 +224,23 @@ class CargoAdapter:
 
     def watch(self) -> Watch:
         """
-        The directories of the documented crates. ``doc0 serve`` does not
-        rebuild the rustdoc pages yet.
+        The directories of the documented crates (their sources and
+        ``Cargo.toml``), but not ``target/``. ``doc0 serve`` rebuilds the
+        rustdoc pages after each Sphinx build (``post_build``).
         """
-        log.warning("doc0 serve does not rebuild the rustdoc pages: run doc0 build to update them")
-        return Watch(paths=[crate.path for crate in self.crates()], ignore=r"/target/")
+        return Watch(
+            paths=[crate.path for crate in self.crates()], ignore=r"/target/", post_build=True
+        )
 
     def post_build(self, build_dir: Path) -> int:
         """
         Run ``cargo doc`` for the documented crates, with the doc0 look, and
         copy the pages (and the fonts of the look) to ``api/rust/`` of
-        ``build_dir``. Returns the status
-        of cargo.
+        ``build_dir``. Returns the status of cargo.
+
+        The pages of an earlier run are deleted only when the stamp (see
+        ``_stamp``) changed. Otherwise cargo skips the crates that did not
+        change, which makes ``doc0 serve`` fast.
 
         The look goes through ``--config build.rustdocflags``, which cargo
         joins with the flags of the project, unlike ``RUSTDOCFLAGS``.
@@ -254,12 +264,18 @@ class CargoAdapter:
         ]  # fmt: skip
         for crate in crates:
             command += ["-p", crate.package]
-        # A crate documented by an earlier build (now private, say) must not
-        # reach the site.
-        shutil.rmtree(target / "doc", ignore_errors=True)
+        # rustdoc merges what it writes with what is in doc/ (the crate list,
+        # the search index), so a crate documented by an earlier run (now
+        # private, say) or pages made with another look must be deleted.
+        stamp_file = target / STAMP_FILE
+        stamp = _stamp(crates, stylesheet, back_bar)
+        if not (target / "doc").is_dir() or _read_text(stamp_file) != stamp:
+            shutil.rmtree(target / "doc", ignore_errors=True)
+            stamp_file.unlink(missing_ok=True)
         status = self._run(command)
         if status:
             return status
+        stamp_file.write_text(stamp, encoding="utf-8")
         if not (target / "doc").is_dir():
             raise Doc0Error("cargo doc produced no documentation for the crates of the project")
 
@@ -364,6 +380,30 @@ def rustdoc_css() -> str:
     if not (start and end):
         raise ValueError(f"{PALETTE_START} ... {PALETTE_END} not found in {THEME_CSS}")
     return palette + (RUSTDOC_DIR / "rustdoc.css").read_text(encoding="utf-8")
+
+
+def _stamp(crates: list[Crate], stylesheet: Path, back_bar: Path) -> str:
+    """
+    What the pages in ``target/doc0/doc`` depend on, besides what cargo
+    tracks: the documented crates, the content of the files of the look
+    (cargo only sees their path) and the doc0 version. When it changes, the
+    pages must be made again from scratch.
+    """
+    digest = hashlib.sha256()
+    for part in (stylesheet.read_bytes(), back_bar.read_bytes()):
+        digest.update(part)
+    crate_names = ",".join(sorted(crate.package for crate in crates))
+    return f"{module_version('doc-zero')}\n{crate_names}\n{digest.hexdigest()}\n"
+
+
+def _read_text(path: Path) -> str | None:
+    """
+    The content of ``path``, or ``None`` if it does not exist.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
 
 
 def _write_if_changed(path: Path, content: str) -> Path:

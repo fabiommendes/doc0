@@ -480,8 +480,11 @@ doc-zero only, since there is no Python package.
 directory, ``target/doc0``. ``[package.metadata.docs.rs]`` is not read. A
 ``RUSTDOCFLAGS`` variable replaces the flags that doc-zero passes (cargo gives
 it precedence over the configuration), and the look of the doc0 theme is lost.
-``doc0 serve`` serves the guides and the ``api/rust`` page, but does not run
-rustdoc: run ``doc0 build`` to update the crate pages.
+``doc0 serve`` watches the source files and ``Cargo.toml`` of the crates (not
+``target/``) and runs rustdoc after each rebuild of the guides. Cargo skips the
+crates that did not change, so only an edited crate is documented again. The
+pages are made from scratch when the documented crates, the stylesheet of
+doc-zero or its version change.
 
 CLI reference
 -------------
@@ -524,7 +527,8 @@ Same generation step as ``build``, then starts `sphinx-autobuild
 <https://github.com/sphinx-doc/sphinx-autobuild>`_: a local web server
 that rebuilds automatically as you edit your README, narrative pages or
 source modules. Before each rebuild, doc-zero regenerates the API pages, so
-edited docstrings show up. Check the terminal output for the URL to open
+edited docstrings show up (for Rust crates, the rustdoc pages too: see
+`Rust projects`_). Check the terminal output for the URL to open
 (sphinx-autobuild's own default is ``http://127.0.0.1:8000``). Use this
 while you're actively writing.
 

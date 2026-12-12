@@ -142,6 +142,9 @@ class Watch(NamedTuple):
     #: Regular expression of paths to ignore.
     ignore: str
 
+    #: Whether ``doc0 serve`` runs ``post_build`` after each Sphinx rebuild.
+    post_build: bool = False
+
 
 class LanguageAdapter(Protocol):
     """
