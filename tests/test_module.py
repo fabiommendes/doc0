@@ -7,9 +7,10 @@ from __future__ import annotations
 import sys
 
 import pytest
-from conftest import make_module_file, make_package, write
+from conftest import make_maturin_scenario, make_module_file, make_package, write
 
 from doc0 import Module, ModuleSpec
+from doc0.errors import Doc0Error
 from doc0.module import find_public_modules
 
 # ---------------------------------------------------------------------------
@@ -531,3 +532,81 @@ def summary_cells(rendered):
         elif line.startswith("     -"):
             cells.append(line.removeprefix("     -").strip().strip("`"))
     return [tuple(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# Projects with a compiled extension (maturin): imported from the environment
+# ---------------------------------------------------------------------------
+
+
+def test_maturin_project_is_imported_from_the_installed_environment(tmp_path):
+    from doc0 import PyProject
+
+    project = make_maturin_scenario(tmp_path, installed=True)
+
+    modules = find_public_modules(PyProject(root=project).find_root_modules())
+
+    [module] = modules
+    assert module.module.__file__ == str(tmp_path / "site-packages" / "scen_pkg" / "__init__.py")
+    assert str(tmp_path / "python") not in sys.path
+
+
+@pytest.mark.parametrize(
+    ("installed", "extension_installed"),
+    [
+        pytest.param(False, False, id="project-not-installed"),
+        pytest.param(True, False, id="installed-without-extension"),
+    ],
+)
+def test_maturin_project_without_its_extension_asks_to_install_it(
+    tmp_path, installed, extension_installed
+):
+    from doc0 import PyProject
+    from doc0.errors import Doc0Error
+
+    project = make_maturin_scenario(
+        tmp_path, installed=installed, extension_installed=extension_installed
+    )
+
+    with pytest.raises(Doc0Error, match=r"maturin develop.*pip install -e \..*pip install \."):
+        find_public_modules(PyProject(root=project).find_root_modules())
+
+
+def test_maturin_project_with_an_unrelated_import_error_keeps_it(tmp_path):
+    from doc0 import PyProject
+
+    project = make_maturin_scenario(tmp_path, installed=True)
+    write(
+        tmp_path / "site-packages" / "scen_pkg" / "__init__.py",
+        '"""Package."""\nimport not_a_real_dependency\n',
+    )
+
+    with pytest.raises(ModuleNotFoundError, match="not_a_real_dependency"):
+        find_public_modules(PyProject(root=project).find_root_modules())
+
+
+def test_maturin_project_with_a_stale_extension_keeps_its_import_error(tmp_path):
+    """``cannot import name`` from inside the package is not "not installed"."""
+    from doc0 import PyProject
+
+    project = make_maturin_scenario(tmp_path, installed=True)
+    write(tmp_path / "site-packages" / "scen_pkg" / "_core.py", "def other():\n    pass\n")
+
+    with pytest.raises(ImportError, match="cannot import name 'hello'") as info:
+        find_public_modules(PyProject(root=project).find_root_modules())
+
+    assert not isinstance(info.value, Doc0Error)
+
+
+def test_maturin_import_failure_note_cites_where_it_was_imported_from(tmp_path):
+    from doc0 import PyProject
+
+    project = make_maturin_scenario(tmp_path, installed=True)
+    write(tmp_path / "site-packages" / "scen_pkg" / "_core.py", "def other():\n    pass\n")
+
+    with pytest.raises(ImportError) as info:
+        find_public_modules(PyProject(root=project).find_root_modules())
+
+    [note] = info.value.__notes__
+    assert str(tmp_path / "site-packages") in note
+    assert str(tmp_path / "python") not in note

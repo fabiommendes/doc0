@@ -313,3 +313,248 @@ def test_find_root_modules_uv_rejects_invalid_module_name_type(tmp_path):
 
     with pytest.raises(ValueError, match="Invalid option"):
         project.find_root_modules()
+
+
+# ---------------------------------------------------------------------------
+# maturin layout
+# ---------------------------------------------------------------------------
+
+
+def make_maturin_project(
+    root, *, name="my-ext", maturin="", cargo=None, cargo_path="Cargo.toml", packages=()
+):
+    """
+    A maturin project: pyproject.toml, an optional Cargo.toml and one
+    package directory (with an __init__.py) per entry of ``packages``.
+    """
+    write(
+        root / "pyproject.toml",
+        f'[project]\nname = "{name}"\nversion = "0.1.0"\n\n'
+        '[build-system]\nrequires = ["maturin"]\nbuild-backend = "maturin"\n\n'
+        f"[tool.maturin]\n{maturin}\n",
+    )
+    if cargo is not None:
+        write(root / cargo_path, cargo)
+    for package in packages:
+        make_package(root / package)
+
+
+@pytest.mark.parametrize(
+    ("maturin", "cargo", "packages", "root_dir", "root_name", "extension"),
+    [
+        pytest.param(
+            'python-source = "python"\nmodule-name = "mypkg"', None, ["python/mypkg"],
+            "python", "mypkg", "mypkg.mypkg", id="plain-module-name",
+        ),
+        pytest.param(
+            'python-source = "python"\nmodule-name = "mypkg._core"', None, ["python/mypkg"],
+            "python", "mypkg", "mypkg._core", id="dotted-module-name",
+        ),
+        pytest.param(
+            'python-source = "python"\nmodule-name = "a.b._core"', None, ["python/a", "python/a/b"],
+            "python", "a", "a.b._core", id="nested-dotted-module-name",
+        ),
+        pytest.param(
+            'python-source = "python"', '[lib]\nname = "libpkg"\n', ["python/libpkg"],
+            "python", "libpkg", "libpkg.libpkg", id="cargo-lib-name",
+        ),
+        pytest.param(
+            'python-source = "python"\nmodule-name = "mypkg._core"', '[lib]\nname = "other"\n',
+            ["python/mypkg"], "python", "mypkg", "mypkg._core", id="module-name-beats-cargo-lib-name",
+        ),
+        pytest.param(
+            'python-source = "python"', '[package]\nname = "x"\n', ["python/my_ext"],
+            "python", "my_ext", "my_ext.my_ext", id="cargo-without-lib-falls-back-to-project-name",
+        ),
+        pytest.param(
+            'python-source = "python"', None, ["python/my_ext"],
+            "python", "my_ext", "my_ext.my_ext", id="project-name",
+        ),
+        pytest.param(
+            'python-source = "py"\nmodule-name = "mypkg._core"', None, ["py/mypkg", "python/mypkg"],
+            "py", "mypkg", "mypkg._core", id="python-source",
+        ),
+        pytest.param("", None, ["my_ext"], "", "my_ext", "my_ext.my_ext", id="flat-layout-in-the-project-root"),
+    ],
+)
+def test_maturin_layout_finds_the_package_and_its_extension(
+    tmp_path, maturin, cargo, packages, root_dir, root_name, extension
+):
+    make_maturin_project(tmp_path, maturin=maturin, cargo=cargo, packages=packages)
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.name == root_name
+    assert spec.path == tmp_path / root_dir / root_name
+    assert spec.extension == extension
+
+
+def test_maturin_does_not_search_python_dir_without_python_source(tmp_path):
+    make_maturin_project(tmp_path, packages=["python/my_ext", "src/my_ext"])
+
+    with pytest.raises(RuntimeError, match="no Python package 'my_ext'"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_looks_in_src_when_cargo_toml_is_in_rust_dir(tmp_path):
+    make_maturin_project(
+        tmp_path, cargo='[lib]\nname = "my_ext"\n', cargo_path="rust/Cargo.toml",
+        packages=["src/my_ext", "my_ext"],
+    )
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.path == tmp_path / "src" / "my_ext"
+    assert spec.extension == "my_ext.my_ext"
+
+
+def test_maturin_src_dir_is_not_searched_without_rust_cargo_toml(tmp_path):
+    make_maturin_project(tmp_path, cargo='[lib]\nname = "srcpkg"\n', packages=["src/srcpkg"])
+
+    with pytest.raises(RuntimeError, match="no Python package 'srcpkg'"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+@pytest.mark.parametrize("kind", ["stubs-only", "crate"])
+def test_maturin_directory_that_is_not_a_runtime_package_is_not_a_package(tmp_path, kind):
+    make_maturin_project(tmp_path, maturin='module-name = "mypkg._core"')
+    write(tmp_path / "mypkg" / ("py.typed" if kind == "stubs-only" else "Cargo.toml"), "")
+
+    with pytest.raises(RuntimeError, match="no Python package 'mypkg'"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_dotted_name_needs_every_directory_to_be_a_package(tmp_path):
+    make_maturin_project(tmp_path, maturin='module-name = "a.b._core"')
+    make_package(tmp_path / "a")
+    write(tmp_path / "a" / "b" / "py.typed", "")
+
+    with pytest.raises(RuntimeError, match="no Python package 'a.b'"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_without_any_module_name_points_at_the_options(tmp_path):
+    write(
+        tmp_path / "pyproject.toml",
+        '[build-system]\nrequires = ["maturin"]\nbuild-backend = "maturin"\n',
+    )
+
+    with pytest.raises(ValueError, match=r"project\.name.*module-name.*\[lib\] name"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_manifest_path_locates_the_cargo_toml(tmp_path):
+    make_maturin_project(
+        tmp_path,
+        maturin='manifest-path = "rust/Cargo.toml"',
+        cargo='[lib]\nname = "cratepkg"\n',
+        cargo_path="rust/Cargo.toml",
+        packages=["cratepkg"],
+    )
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.name == "cratepkg"
+
+
+@pytest.mark.parametrize(
+    ("maturin", "message"),
+    [
+        pytest.param("manifest-path = 1", "manifest-path", id="manifest-path"),
+        pytest.param("python-source = 1", "python-source", id="python-source"),
+        pytest.param("module-name = 1", "module-name", id="module-name"),
+        pytest.param('module-name = ""', "module-name", id="empty-module-name"),
+    ],
+)
+def test_maturin_options_of_the_wrong_type_are_config_errors(tmp_path, maturin, message):
+    make_maturin_project(tmp_path, maturin=maturin, packages=["my_ext"])
+
+    with pytest.raises(ValueError, match=message):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_invalid_cargo_toml_is_a_config_error(tmp_path):
+    make_maturin_project(tmp_path, cargo="[lib\n", packages=["my_ext"])
+
+    with pytest.raises(ValueError, match="Invalid TOML"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_pure_rust_project_asks_for_a_python_package(tmp_path):
+    make_maturin_project(tmp_path, maturin='module-name = "mypkg"', cargo='[lib]\nname = "mypkg"\n')
+    write(tmp_path / "src" / "lib.rs", "// rust\n")
+
+    with pytest.raises(RuntimeError, match="needs a Python package next to the extension"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_python_source_without_the_package_is_an_error(tmp_path):
+    make_maturin_project(
+        tmp_path, maturin='python-source = "py"', packages=["my_ext"]
+    )
+
+    with pytest.raises(RuntimeError, match="no Python package 'my_ext'"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+@pytest.mark.parametrize("bindings", ["bin", "cffi", "uniffi"])
+def test_maturin_unsupported_bindings_are_an_error(tmp_path, bindings):
+    make_maturin_project(
+        tmp_path, maturin=f'bindings = "{bindings}"', packages=["my_ext"]
+    )
+
+    with pytest.raises(RuntimeError, match=f"bindings = '{bindings}' is not supported"):
+        PyProject(root=tmp_path).find_root_modules()
+
+
+def test_maturin_pyo3_bindings_are_supported(tmp_path):
+    make_maturin_project(tmp_path, maturin='bindings = "pyo3"', packages=["my_ext"])
+
+    assert [spec.name for spec in PyProject(root=tmp_path).find_root_modules()] == ["my_ext"]
+
+
+def test_other_build_backends_do_not_use_the_maturin_layout(tmp_path):
+    make_pyproject_toml(tmp_path, name="mypkg", build_backend="hatchling.build")
+    make_package(tmp_path / "mypkg")
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.extension is None
+
+
+def test_maturin_manifest_path_to_a_missing_file_falls_back_to_the_project_name(tmp_path):
+    make_maturin_project(tmp_path, maturin='manifest-path = "nope/Cargo.toml"', packages=["my_ext"])
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.name == "my_ext"
+
+
+def test_maturin_src_dir_is_chosen_by_the_project_name_not_the_module_name(tmp_path):
+    make_maturin_project(
+        tmp_path, name="my-ext", maturin='module-name = "other._core"',
+        cargo="[lib]\nname = 'x'\n", cargo_path="rust/Cargo.toml",
+        packages=["src/my_ext", "src/other"],
+    )
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.path == tmp_path / "src" / "other"
+
+
+def test_maturin_src_dir_is_chosen_by_python_packages_too(tmp_path):
+    make_maturin_project(
+        tmp_path, name="my-ext", maturin='python-packages = ["other"]\nmodule-name = "other._core"',
+        cargo="[lib]\nname = 'x'\n", cargo_path="rust/Cargo.toml", packages=["src/other"],
+    )
+
+    [spec] = PyProject(root=tmp_path).find_root_modules()
+
+    assert spec.path == tmp_path / "src" / "other"
+
+
+def test_maturin_python_packages_of_the_wrong_type_is_a_config_error(tmp_path):
+    make_maturin_project(tmp_path, maturin="python-packages = 1", packages=["my_ext"])
+
+    with pytest.raises(ValueError, match="python-packages"):
+        PyProject(root=tmp_path).find_root_modules()

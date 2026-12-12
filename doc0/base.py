@@ -64,12 +64,12 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    python: "3.13"
+    python: "3.13"{rust}
   # doc0 generates the Sphinx project and builds it: Read the Docs only
   # hosts the result. Installing the project lets doc0 import it.
   commands:
     - python -m pip install -r {docs}/requirements.txt .
-    - python -m doc0 build
+    - python -P -m doc0 build
     - mkdir -p $READTHEDOCS_OUTPUT
     - cp -r dist/docs $READTHEDOCS_OUTPUT/html
 """
@@ -223,7 +223,10 @@ class Doc0:
                 GITIGNORE_TEMPLATE, policy=WritePolicy.IF_MISSING
             )
         files[root / ".readthedocs.yml"] = DocFile(
-            READTHEDOCS_TEMPLATE.format(docs=docs_rel),
+            READTHEDOCS_TEMPLATE.format(
+                docs=docs_rel,
+                rust='\n    rust: "latest"' if any(spec.extension for spec in roots) else "",
+            ),
             policy=WritePolicy.IF_MISSING,
             alternatives=(root / ".readthedocs.yaml",),
         )
@@ -260,7 +263,7 @@ class Doc0:
 
         self.init(force=force)
         init_command = [
-            sys.executable, "-m", "doc0", "init",
+            sys.executable, "-P", "-m", "doc0", "init",
             "--root", str(self.root),
             "--theme", self.theme,
         ]  # fmt: skip
@@ -578,9 +581,14 @@ def _select_diataxis_entry(doc_root: Path, name: str, plural: str | None = None)
 def _sys_path_entries(roots: Iterable[ModuleSpec], doc_root: Path) -> list[str]:
     """
     The import roots of the root modules, relative to ``doc_root`` and in
-    POSIX form, without duplicates.
+    POSIX form, without duplicates. Modules with a compiled extension are
+    left out: they are imported from the installed environment.
     """
-    entries = (Path(os.path.relpath(spec.import_root, doc_root)).as_posix() for spec in roots)
+    entries = (
+        Path(os.path.relpath(spec.import_root, doc_root)).as_posix()
+        for spec in roots
+        if spec.extension is None
+    )
     return list(dict.fromkeys(entries))
 
 

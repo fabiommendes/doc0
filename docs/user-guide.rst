@@ -61,7 +61,8 @@ tries a few heuristics:
 1. **build-backend configuration.** If ``pyproject.toml`` declares a 
    ``build-system.build-backend``, doc-zero tries to use the build-backend 
    configuration to discover the available modules/packages. For now, doc-zero
-   only supports the ``uv_build`` build backend.
+   supports the ``uv_build`` and ``maturin`` build backends (see
+   `Rust projects`_).
    
 2. **src layout.** If there's a ``src/`` directory, doc-zero documents every
    public package and its sub-packages and sub-modules.
@@ -377,6 +378,48 @@ The value must look like a Python module name (e.g. ``furo`` or
 ``sphinx_material.theme``). Anything else is rejected before any docs are
 generated, and the error says whether the bad value came from ``--theme``
 or from ``pyproject.toml``.
+
+Rust projects
+-------------
+
+doc-zero documents Python projects with a Rust extension built by
+`maturin <https://www.maturin.rs>`_ and PyO3. It documents the Python API
+that the extension exposes, not the Rust code. Pure Cargo crates are not
+supported yet.
+
+**Layout.** With ``build-backend = "maturin"``, doc-zero follows maturin's own
+rules. The module name is ``[tool.maturin] module-name``, else ``[lib] name``
+from ``Cargo.toml`` (``[tool.maturin] manifest-path`` points to another
+``Cargo.toml``), else the project name. A dotted name such as
+``mypkg._core`` means the package ``mypkg`` with the extension ``_core``
+inside it. The package is searched in ``[tool.maturin] python-source``, or
+else in the project root (in ``src/`` if ``rust/Cargo.toml`` exists and the
+package is there). ``python/`` is only used if you set
+``python-source = "python"``, as ``maturin new --mixed`` does. A package is a
+directory with an ``__init__.py``, and every part of a dotted name needs one
+(maturin accepts a namespace directory for the first part, doc-zero does not).
+
+The project needs a Python package next to the extension (a mixed layout).
+Pure Rust projects, where the extension is the whole module, and ``bindings``
+other than PyO3 (``bin``, ``cffi``, ``uniffi``) are not supported, and doc-zero
+says so.
+
+**Install before building.** doc-zero does not compile anything. It imports
+the project from the environment, not from the source tree, because the
+source tree has no compiled extension. Install the project first, with
+``maturin develop``, ``pip install -e .`` or ``pip install .``, then run
+``doc0 build``. If the extension is missing, doc-zero stops and tells you so.
+A non-editable install (``pip install .``) copies the Python files too, so
+after editing a ``.py`` file of the package, or the Rust code, install again
+before ``doc0 serve`` or ``doc0 build`` shows the change. ``maturin develop``
+and ``pip install -e .`` keep the Python files linked to the source tree.
+Use a docstring in Rust (``///`` on a ``#[pyfunction]``) to document what the
+extension exposes: PyO3 turns it into ``__doc__``.
+
+**Read the Docs.** Installing the project compiles the crate, so the build
+needs the Rust toolchain. The ``.readthedocs.yml`` that doc-zero generates for
+a maturin project has ``build.tools.rust: latest``. If you already have your
+own ``.readthedocs.yml``, add it there.
 
 CLI reference
 -------------

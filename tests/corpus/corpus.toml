@@ -14,6 +14,12 @@
 #   is a subset: extra pages are fine, so upstream docs and API changes
 #   don't break the build. Optional `subdir` points at the project inside
 #   the repository, and `install` lists extra requirements.
+#
+# An external project with `path` (a directory under tests/corpus) instead
+# of `git` is copied rather than cloned. It is for projects that need a
+# toolchain to install, which `needs` lists as executables: the test is
+# skipped when one is missing. Like the others, it is installed non
+# editable, so the compiled extension lands in the virtualenv.
 
 [local.mdq-like.pages]
 "api/mdq_like.html" = ["mdq_like.Question", "mdq_like.Diagnostic"]
@@ -63,3 +69,17 @@ ref = "0.27.2"
 
 [external.typer.pages]
 "api/typer.html" = ["typer.Typer", "typer.Option", "typer.Argument", "typer.echo"]
+
+[external.maturin-mixed]
+path = "maturin-mixed"
+needs = ["cargo"]
+
+[external.maturin-mixed.pages]
+"api/maturin_mixed.html" = ["maturin_mixed.add"]
+
+[external.maturin-flat]
+path = "maturin-flat"
+needs = ["cargo"]
+
+[external.maturin-flat.pages]
+"api/maturin_flat.html" = ["maturin_flat.multiply"]

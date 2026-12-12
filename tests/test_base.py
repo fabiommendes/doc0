@@ -18,7 +18,7 @@ import shlex
 from pathlib import Path
 
 import pytest
-from conftest import make_module_file, make_package, make_pyproject_toml, write
+from conftest import make_maturin_scenario, make_module_file, make_package, make_pyproject_toml, write
 
 from doc0 import Doc0
 from doc0.errors import Doc0Error, UnmanagedFilesError
@@ -992,7 +992,7 @@ def test_serve_initializes_docs_and_invokes_sphinx_autobuild_with_expected_argv(
     # Source changes regenerate the API pages before each rebuild.
     assert argv[argv.index("--watch") + 1] == str(tmp_path / "acme.py")
     pre_build = shlex.split(argv[argv.index("--pre-build") + 1])
-    assert pre_build[1:] == ["-m", "doc0", "init", "--root", str(tmp_path), "--theme", "alabaster"]
+    assert pre_build[1:] == ["-P", "-m", "doc0", "init", "--root", str(tmp_path), "--theme", "alabaster"]
     assert re.search(argv[argv.index("--re-ignore") + 1], "acme/__pycache__/x.pyc")
     assert argv[argv.index("--ignore") + 1] == str(doc.doc_root / "api")
     assert not fake_sphinx["build"].calls
@@ -1086,3 +1086,31 @@ def test_test_reports_when_there_are_no_doctests(tmp_path: Path, capsys):
 
     assert Doc0.load(tmp_path).test() == 0
     assert "no doctests found" in capsys.readouterr().out
+
+
+# --- maturin projects -------------------------------------------------------
+
+
+def test_generate_for_a_maturin_project_does_not_put_the_source_tree_on_sys_path(tmp_path):
+    make_maturin_scenario(tmp_path, installed=True)
+
+    tree = Doc0.load(tmp_path).generate()
+
+    conf = tree.files[tmp_path / "docs" / "conf.py"].content
+    assert "sys.path" not in conf
+
+
+def test_generate_asks_read_the_docs_for_the_rust_toolchain_only_for_maturin(tmp_path):
+    make_maturin_scenario(tmp_path, installed=True)
+
+    rtd = Doc0.load(tmp_path).generate().files[tmp_path / ".readthedocs.yml"].content
+
+    assert '  tools:\n    python: "3.13"\n    rust: "latest"\n' in rtd
+
+
+def test_generate_does_not_ask_read_the_docs_for_rust_in_python_projects(tmp_path):
+    make_loadable_project(tmp_path, name="acme")
+
+    rtd = Doc0.load(tmp_path).generate().files[tmp_path / ".readthedocs.yml"].content
+
+    assert "rust" not in rtd

@@ -135,6 +135,38 @@ def make_package(
     return path
 
 
+def make_maturin_scenario(tmp_path, *, installed: bool, extension_installed: bool = True):
+    """
+    A mixed maturin project whose Python package re-exports a function of
+    its extension ``_core``. The extension is a stand-in .py file, which
+    exists only in the "site-packages" copy, as with a real build.
+    """
+    package_body = '"""Package."""\nfrom ._core import hello\n__all__ = ["hello"]\n'
+    write(tmp_path / "pyproject.toml", """\
+        [project]
+        name = "maturin-scenario"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["maturin"]
+        build-backend = "maturin"
+
+        [tool.maturin]
+        python-source = "python"
+        module-name = "scen_pkg._core"
+        """)
+    write(tmp_path / "python" / "scen_pkg" / "__init__.py", package_body)
+    if installed:
+        site = tmp_path / "site-packages"
+        write(site / "scen_pkg" / "__init__.py", package_body)
+        if extension_installed:
+            make_module_file(
+                site / "scen_pkg" / "_core.py", docstring=None, body="def hello():\n    'Say hi.'\n"
+            )
+        sys.path.insert(0, str(site))
+    return tmp_path
+
+
 @pytest.fixture(autouse=True)
 def isolated_imports(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory

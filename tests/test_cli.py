@@ -11,10 +11,11 @@ public entry point, is responsible for.
 
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
-from conftest import make_module_file, make_package, make_pyproject_toml, write
+from conftest import make_maturin_scenario, make_module_file, make_package, make_pyproject_toml, write
 from typer.testing import CliRunner
 
 from doc0 import Doc0
@@ -300,3 +301,54 @@ def test_import_error_inside_doc0_itself_keeps_its_traceback(project, monkeypatc
     result = runner.invoke(app, ["init"])
 
     assert isinstance(result.exception, ImportError)
+
+
+def test_init_exits_1_with_a_short_message_when_the_maturin_extension_is_missing(tmp_path):
+    make_maturin_scenario(tmp_path, installed=True, extension_installed=False)
+
+    result = runner.invoke(app, ["init", "--root", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "Install the project first" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_flat_maturin_project_is_imported_from_the_environment_when_run_from_its_root(tmp_path):
+    """
+    The package directory sits in the project root, without its compiled
+    extension. ``python -m doc0`` puts the cwd first on ``sys.path`` and would
+    import that copy; the ``-P`` of the Read the Docs and serve commands
+    doesn't.
+    """
+    import subprocess
+    import sys
+
+    from doc0.base import READTHEDOCS_TEMPLATE
+
+    write(tmp_path / "pyproject.toml", """\
+        [project]
+        name = "flatpkg"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["maturin"]
+        build-backend = "maturin"
+
+        [tool.maturin]
+        module-name = "flatpkg._core"
+        """)
+    body = '"""Flat."""\nfrom ._core import hello\n__all__ = ["hello"]\n'
+    make_package(tmp_path / "flatpkg", body=body.split('"""\n', 1)[1])
+    site = tmp_path.parent / (tmp_path.name + "-site")
+    make_package(site / "flatpkg", body=body.split('"""\n', 1)[1])
+    write(site / "flatpkg" / "_core.py", "def hello():\n    'Say hi.'\n")
+
+    assert "python -P -m doc0 build" in READTHEDOCS_TEMPLATE
+    result = subprocess.run(
+        [sys.executable, "-P", "-m", "doc0", "init", "--root", "."],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(site)},
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "flatpkg.hello" in (tmp_path / "docs" / "api" / "flatpkg.rst").read_text()

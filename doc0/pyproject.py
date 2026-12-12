@@ -103,30 +103,45 @@ class PyProject:
         backend, and ``[tool.uv.build-backend]`` config) are derived once,
         then each known layout is tried in order until one applies:
 
-        1. ``uv_build`` -- applies iff ``[build-system].build-backend`` is
+        1. ``maturin`` -- applies iff ``[build-system].build-backend`` is
+           ``"maturin"``. The module name follows maturin's precedence:
+           ``[tool.maturin] module-name``, else ``[lib] name`` of the
+           ``Cargo.toml`` (``[tool.maturin] manifest-path`` overrides its
+           location), else the normalized project name. A dotted name
+           (``pkg._core``) is the package ``pkg`` with the extension
+           ``_core`` inside. The package is looked up in
+           ``[tool.maturin] python-source``, or else in the project root
+           (``src/`` if ``rust/Cargo.toml`` exists and holds the package). Modules of this
+           layout are imported from the installed environment, since the
+           compiled extension is not in the source tree. Only the mixed
+           layout is supported: a missing Python package (pure Rust), or
+           ``bindings`` of ``bin``, ``cffi`` or ``uniffi``, is a hard error.
+        2. ``uv_build`` -- applies iff ``[build-system].build-backend`` is
            ``"uv_build"``. Root modules come from
            ``[tool.uv.build-backend]``'s ``module-root``/``module-name``
            (defaulting to ``"src"`` and the normalized project name,
            respectively). A module that can't be found on disk is a hard
            error: this layout does not fall through to the others.
-        2. ``src`` -- applies iff ``<root>/src`` is a directory containing at
+        3. ``src`` -- applies iff ``<root>/src`` is a directory containing at
            least one package. Root modules are every package directory and
            every top-level ``*.py`` file directly inside ``src/``.
-        3. ``toplevel`` -- applies iff ``<root>/<normalized name>/__init__.py``
+        4. ``toplevel`` -- applies iff ``<root>/<normalized name>/__init__.py``
            exists.
 
         Returns:
             The list of root module specifications.
 
         Raises:
-            LayoutError: If no layout applies, or if the ``uv_build`` layout
-                applies but a configured module cannot be found on disk.
+            LayoutError: If no layout applies, or if the ``maturin`` or
+                ``uv_build`` layout applies but cannot be resolved (module not
+                found on disk, pure-Rust or unsupported maturin project).
                 It is also a ``RuntimeError``.
             ConfigError: If ``[tool.uv.build-backend].module-name`` has an
                 invalid type. It is also a ``ValueError``.
         """
         facts = self._project_facts()
         layouts = (
+            ("maturin", self._resolve_maturin_layout),
             ("uv_build", self._resolve_uv_build_layout),
             ("src", self._resolve_src_layout),
             ("toplevel", self._resolve_toplevel_layout),
@@ -156,7 +171,101 @@ class PyProject:
             module_name=module_name,
             build_backend=build_backend,
             uv_build_config=uv_build_config,
+            maturin_config=self.get("tool.maturin", type=dict, default={}),
         )
+
+    def _resolve_maturin_layout(self, facts: _ProjectFacts) -> list[ModuleSpec]:
+        if facts.build_backend != "maturin":
+            raise _LayoutInapplicable(f"build-backend is {facts.build_backend!r}, not 'maturin'")
+
+        log.info("maturin build system detected")
+        config = facts.maturin_config
+        bindings = config.get("bindings")
+        if bindings in _UNSUPPORTED_MATURIN_BINDINGS:
+            msg = (
+                f"maturin: bindings = {bindings!r} is not supported: "
+                "doc0 documents mixed projects with PyO3 bindings"
+            )
+            raise LayoutError(msg)
+
+        if "module-name" in config:
+            module_name = config["module-name"]
+            if not isinstance(module_name, str) or not module_name:
+                raise ConfigError(f"Invalid option: tool.maturin.module-name={module_name!r}")
+        else:
+            module_name = self._cargo_lib_name(facts, config) or facts.module_name
+            if not module_name:
+                msg = (
+                    "maturin: cannot tell the module name. Set project.name in "
+                    "pyproject.toml, tool.maturin.module-name, or [lib] name in Cargo.toml"
+                )
+                raise ConfigError(msg)
+        *package_parts, extension_name = module_name.split(".")
+        package_parts = package_parts or [extension_name]
+
+        python_source = config.get("python-source")
+        if python_source is None:
+            # maturin's default: the project root, or src/ for a project whose
+            # Cargo.toml lives in rust/ and that has src/<project name>/ (or one
+            # of tool.maturin.python-packages) as a Python package.
+            source_root = facts.root
+            project_name = self.get("project.name", type=str) or ""
+            extra_packages = self._maturin_python_packages(config)
+            src_packages = [project_name.replace("-", "_"), *extra_packages]
+            if (facts.root / "rust" / "Cargo.toml").is_file() and any(
+                name and _is_runtime_package(facts.root / "src", [name])
+                for name in src_packages
+            ):
+                source_root = facts.root / "src"
+        elif isinstance(python_source, str):
+            source_root = facts.root / python_source
+        else:
+            raise ConfigError(f"Invalid option: tool.maturin.python-source={python_source!r}")
+
+        if not _is_runtime_package(source_root, package_parts):
+            msg = (
+                f"maturin: no Python package {'.'.join(package_parts)!r} (a directory with an "
+                f"__init__.py) found in {source_root}. doc0 needs a Python package next to the "
+                "extension (mixed layout), for example python/<package>/__init__.py with "
+                "python-source = 'python' and module-name = '<package>._core'."
+            )
+            raise LayoutError(msg)
+
+        extension = ".".join([*package_parts, extension_name])
+        root_module = package_parts[0]
+        return [
+            ModuleSpec(name=root_module, path=source_root / root_module, extension=extension)
+        ]
+
+    @staticmethod
+    def _maturin_python_packages(config: dict[str, TomlValue]) -> list[str]:
+        packages = config.get("python-packages", [])
+        if not isinstance(packages, list):
+            raise ConfigError(f"Invalid option: tool.maturin.python-packages={packages!r}")
+        return [name for name in packages if isinstance(name, str)]
+
+    @staticmethod
+    def _cargo_lib_name(facts: _ProjectFacts, config: dict[str, TomlValue]) -> str | None:
+        """
+        The ``[lib] name`` of the project's ``Cargo.toml``, if there is one.
+        """
+        manifest_path = config.get("manifest-path")
+        if manifest_path is None:
+            default = next((p for p in ("Cargo.toml", "rust/Cargo.toml") if (facts.root / p).is_file()), None)
+            if default is None:
+                return None
+            manifest_path = default
+        if not isinstance(manifest_path, str):
+            raise ConfigError(f"Invalid option: tool.maturin.manifest-path={manifest_path!r}")
+        manifest = facts.root / manifest_path
+        if not manifest.is_file():
+            return None
+        try:
+            cargo = tomllib.loads(manifest.read_text())
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigError(f"Invalid TOML in {manifest}: {exc}") from exc
+        name = cargo.get("lib", {}).get("name")
+        return name if isinstance(name, str) else None
 
     def _resolve_uv_build_layout(self, facts: _ProjectFacts) -> list[ModuleSpec]:
         if facts.build_backend != "uv_build":
@@ -253,6 +362,27 @@ class _ProjectFacts:
 
     #: The (possibly empty) ``[tool.uv.build-backend]`` table.
     uv_build_config: dict[str, TomlValue]
+
+    #: The (possibly empty) ``[tool.maturin]`` table.
+    maturin_config: dict[str, TomlValue]
+
+
+
+#: maturin ``bindings`` that produce no importable PyO3 extension for doc0.
+_UNSUPPORTED_MATURIN_BINDINGS = ("bin", "cffi", "uniffi")
+
+
+def _is_runtime_package(source_root: Path, parts: list[str]) -> bool:
+    """
+    True if ``source_root/<parts>`` is a Python package at runtime, as maturin
+    sees it: every directory on the way has an ``__init__.py``. (maturin also
+    accepts a namespace directory for the first part of a dotted name; doc0
+    does not.) A stubs-only directory or a crate directory is not one.
+    """
+    return all(
+        source_root.joinpath(*parts[: index + 1], "__init__.py").is_file()
+        for index in range(len(parts))
+    )
 
 
 def _existing_module_path(path: Path) -> Path | None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib.util
 import inspect
 import re
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Iterable, Iterator
 
+from .errors import Doc0Error
 from .exports import Section, parse_export_sections, parse_reexport_sections
 
 log = getLogger(__name__)
@@ -23,6 +25,12 @@ class ModuleSpec:
 
     #: The path to the module source file. Packages point to a folder, modules to a file.
     path: Path
+
+    #: Dotted name of the compiled extension module (e.g. ``pkg._core``) of a
+    #: maturin project, or ``None``. When set, the module is imported from the
+    #: installed environment: the source tree is not put on ``sys.path``,
+    #: since it lacks the compiled extension.
+    extension: str | None = None
 
     @property
     def is_package(self) -> bool:
@@ -68,16 +76,34 @@ class ModuleSpec:
         imports, dataclasses and anything else that looks a module up by
         name work, and Sphinx's autodoc later sees the same module objects.
         A module already in ``sys.modules`` is reused as is.
+
+        A module with an ``extension`` is imported from the installed
+        environment instead, without touching ``sys.path``.
+
+        Raises:
+            Doc0Error: If the module has an ``extension`` and the import
+                fails because the extension, or the whole project, is not
+                installed.
         """
         import importlib
 
         if self.name not in sys.modules:
             import_root = str(self.import_root)
-            if import_root not in sys.path:
+            if self.extension is None and import_root not in sys.path:
                 sys.path.insert(0, import_root)
             importlib.invalidate_caches()
 
-        module = importlib.import_module(self.name)
+        try:
+            module = importlib.import_module(self.name)
+        except ModuleNotFoundError as exc:
+            if self.extension is not None and exc.name in (self.extension, self.name.split(".")[0]):
+                msg = (
+                    f"Cannot import {exc.name!r}: the compiled extension {self.extension!r} "
+                    "is not installed. Install the project first, with `maturin develop`, "
+                    "`pip install -e .` or `pip install .`."
+                )
+                raise Doc0Error(msg) from exc
+            raise
         return Module(source_path=self.source_path, name=self.name, module=module)
 
     def iter_submodules(self, skip_private: bool = False) -> Iterator[ModuleSpec]:
@@ -113,13 +139,17 @@ class ModuleSpec:
                 continue
 
             if path.is_dir():
-                spec = ModuleSpec(name=f"{self.name}.{path.name}", path=path)
+                spec = ModuleSpec(
+                    name=f"{self.name}.{path.name}", path=path, extension=self.extension
+                )
                 if (path / "__init__.py").exists():
                     yield spec
                 yield from spec.iter_submodules(skip_private=skip_private)
 
             elif path.suffix == ".py":
-                yield ModuleSpec(name=f"{self.name}.{path.stem}", path=path)
+                yield ModuleSpec(
+                    name=f"{self.name}.{path.stem}", path=path, extension=self.extension
+                )
 
 
 @dataclass
@@ -376,5 +406,10 @@ def _load_module(spec: ModuleSpec) -> Module:
     try:
         return spec.load_module()
     except (Exception, SystemExit) as exc:
-        exc.add_note(f"doc0: while importing module {spec.name!r} from {spec.source_path}")
+        origin: object = spec.source_path
+        if spec.extension is not None:
+            # Imported from the environment, not from the source tree.
+            found = importlib.util.find_spec(spec.name)
+            origin = (found and found.origin) or "the installed environment"
+        exc.add_note(f"doc0: while importing module {spec.name!r} from {origin}")
         raise

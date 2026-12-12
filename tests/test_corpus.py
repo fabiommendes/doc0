@@ -84,8 +84,18 @@ def test_local_corpus_project_builds_without_doc0_and_without_warnings(
 @pytest.mark.parametrize("name", sorted(MANIFEST.get("external", {})))
 def test_external_corpus_project_is_green(tmp_path: Path, name: str):
     entry = MANIFEST["external"][name]
+    for tool in entry.get("needs", []):
+        if shutil.which(tool) is None:
+            pytest.skip(f"{tool} is not installed")
     checkout, venv = tmp_path / name, tmp_path / "venv"
-    run(["git", "clone", "-q", "--depth", "1", "--branch", entry["ref"], entry["git"], checkout])
+    if "path" in entry:
+        shutil.copytree(
+            CORPUS / entry["path"],
+            checkout,
+            ignore=shutil.ignore_patterns("target", ".venv", "__pycache__"),
+        )
+    else:
+        run(["git", "clone", "-q", "--depth", "1", "--branch", entry["ref"], entry["git"], checkout])
     project = checkout / entry.get("subdir", "")
     run(["uv", "venv", "-q", "--python", sys.executable, venv])
     run(["uv", "pip", "install", "-q", "--python", venv / "bin" / "python",
