@@ -42,6 +42,7 @@ FAKE_TYPEDOC = """\
 # Stand-in for typedoc: records the call and writes a page.
 echo "$@" >> "$CALLS"
 echo "PWD=$PWD" >> "$CALLS.env"
+echo "NODE_OPTIONS=$NODE_OPTIONS" >> "$CALLS.env"
 while [ $# -gt 0 ]; do
   if [ "$1" = --out ]; then rm -rf "$2"; mkdir -p "$2/assets"; echo "<p>fresh</p>" > "$2/index.html"; fi
   shift
@@ -519,6 +520,29 @@ def test_post_build_runs_the_typedoc_of_the_project_with_the_doc0_look(tmp_path,
     )
     assert f"PWD={tmp_path}" in fake_typedoc.with_name("calls.txt.env").read_text()
     assert (doc.build_dir / "api" / "ts" / "index.html").read_text() == "<p>fresh</p>\n"
+
+
+def test_post_build_adds_the_root_module_plugin_without_replacing_project_plugins(
+    tmp_path, fake_typedoc, monkeypatch
+):
+    """
+    The plugin that names the module of the "." export reaches TypeDoc
+    through NODE_OPTIONS, not through --plugin, which would replace the
+    plugins of the project's typedoc.json.
+    """
+    make_package(tmp_path)
+    install_typedoc(tmp_path)
+    monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
+    doc = Doc0.load(tmp_path)
+
+    doc.adapter.post_build(doc.build_dir)
+
+    cache = tmp_path / "node_modules" / ".cache" / "doc0"
+    assert "--plugin" not in fake_typedoc.read_text()
+    env = fake_typedoc.with_name("calls.txt.env").read_text()
+    assert f"NODE_OPTIONS=--no-warnings --import={(cache / 'preload.mjs').as_uri()}" in env
+    assert "EVENT_RESOLVE_END" in (cache / "rename-root.mjs").read_text()
+    assert "rename-root.mjs" in (cache / "preload.mjs").read_text()
 
 
 def test_post_build_adds_the_fonts_next_to_the_stylesheet(tmp_path, fake_typedoc):

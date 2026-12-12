@@ -211,6 +211,18 @@ class TypeScriptAdapter:
         script = write_if_changed(
             cache / "back-link.js", (TYPEDOC_DIR / "back-link.js").read_text(encoding="utf-8")
         )
+        # TypeDoc names the module of the "." export with an empty string;
+        # the plugin uses the package name. --plugin would replace the
+        # project's plugins, so the plugin is added by a preload instead.
+        write_if_changed(
+            cache / "rename-root.mjs", (TYPEDOC_DIR / "rename-root.mjs").read_text(encoding="utf-8")
+        )
+        preload = write_if_changed(
+            cache / "preload.mjs", (TYPEDOC_DIR / "preload.mjs").read_text(encoding="utf-8")
+        )
+        node_options = " ".join(
+            filter(None, [os.environ.get("NODE_OPTIONS"), f"--import={preload.as_uri()}"])
+        )
         destination = build_dir / TS_API_DIR
         command = [
             str(typedoc),
@@ -225,7 +237,9 @@ class TypeScriptAdapter:
         # Held until the fonts are copied: a ``doc0 build`` and the
         # post-build command of ``doc0 serve`` must not mix their pages.
         with locked(cache / "lock"):
-            status = subprocess.run(command, cwd=self.root).returncode
+            status = subprocess.run(
+                command, cwd=self.root, env={**os.environ, "NODE_OPTIONS": node_options}
+            ).returncode
             if status:
                 return status
             copy_fonts(destination / "assets")

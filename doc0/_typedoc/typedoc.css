@@ -17,10 +17,15 @@
  * The TypeDoc HTML this file depends on, to check after a TypeDoc upgrade
  * (everything else is a variable):
  *   - body: the font. code, pre, .tsd-signature: the mono font (TypeDoc
- *     sets Menlo on these selectors, no variable).
+ *     sets Menlo on these selectors, no variable) and the corner radius
+ *     (TypeDoc rounds code and pre by 0.8em and leaves .tsd-signature square).
  *   - h1, h2, h3, h4: the heading font, as in the doc0 theme.
  *   - .site-menu > .doc0-back: the back link, which back-link.js adds at the
  *     top of the sidebar (.doc0-back is doc0's own class).
+ *
+ * The module of the "." export gets the package name from rename-root.mjs
+ * (TypeDoc names it with an empty string), a plugin that preload.mjs adds to
+ * the project's own plugins; see typescript.py.
  *
  * The fonts are copied next to this file's output, to doc0-fonts/, by
  * TypeScriptAdapter.post_build.
@@ -64,6 +69,7 @@ code,
 pre,
 .tsd-signature {
   font-family: var(--doc0-font-mono);
+  border-radius: var(--doc0-radius);
 }
 
 h1,

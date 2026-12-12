@@ -124,7 +124,7 @@ def test_external_corpus_project_is_green(tmp_path: Path, name: str):
 def check_typedoc(build_dir: Path, modules: list[str]) -> None:
     """
     Check that the TypeDoc pages of the package and of each of ``modules``
-    exist, carry the doc0 stylesheet, script and fonts, and that
+    exist (the module of the "." export is named after the package), carry the doc0 stylesheet, script and fonts, and that
     ``api/ts.html`` lists the package.
     """
     ts_dir = build_dir / "api" / "ts"
@@ -132,6 +132,7 @@ def check_typedoc(build_dir: Path, modules: list[str]) -> None:
     assert index.is_file(), "missing TypeDoc index"
     for module in modules:
         assert (ts_dir / "modules" / f"{module}.html").is_file(), f"missing TypeDoc module {module}"
+    assert not (ts_dir / "modules" / ".html").exists(), "module of the . export has no name"
     assert "--doc0-bg" in (ts_dir / "assets" / "custom.css").read_text()
     assert "Back to docs" in (ts_dir / "assets" / "custom.js").read_text()
     assert 'src="assets/custom.js"' in index.read_text()

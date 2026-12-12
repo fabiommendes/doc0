@@ -115,4 +115,4 @@ excluded = ["greek_beta", "greek_tool"]
 path = "ts-lib"
 needs = ["node", "npm"]
 python = false
-typedoc = ["server"]
+typedoc = ["server", "ts-lib"]
