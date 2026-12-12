@@ -93,6 +93,7 @@ class PythonAdapter:
                 else None
             ),
             links=links,
+            read_installed_version=True,
         )
 
     def api(self, doc_root: Path, *, theme: str, strict: bool) -> ApiDocs:
@@ -116,6 +117,7 @@ class PythonAdapter:
             files=files,
             owned_dirs={doc_root / "api": LEGACY_API},
             modules=[module.name for module in public_modules],
+            entry="api/_index" if public_modules else None,
             sys_path=_sys_path_entries(roots, doc_root),
             # Installing a project with a compiled extension builds it.
             rtd_tools={"rust": "latest"} if any(spec.extension for spec in roots) else {},
@@ -126,6 +128,9 @@ class PythonAdapter:
             paths=[spec.path for spec in self.pyproject.find_root_modules()],
             ignore=r"__pycache__|\.pyc$",
         )
+
+    def post_build(self, build_dir: Path) -> int:
+        return 0
 
     def test(self, *, strict: bool) -> int:
         """

@@ -1,0 +1,23 @@
+<style>
+  .doc0-back { position: fixed; right: 1rem; bottom: 1rem; z-index: 1000; }
+  .doc0-back a {
+    display: block; padding: 0.4rem 0.8rem; border-radius: 4px;
+    border: 1px solid var(--doc0-border-strong, #b8bdc3);
+    background: var(--doc0-bg-sidebar, #e9ecef);
+    color: var(--doc0-fg, #1d1f22); font: 0.875rem system-ui, sans-serif; text-decoration: none;
+  }
+  .doc0-back a:hover, .doc0-back a:focus-visible { background: var(--doc0-bg-hover, #dde2e7); }
+</style>
+<div class="doc0-back"><a id="doc0-back-link" href="#">&larr; Back to the documentation</a></div>
+<script>
+  // The same file is injected in pages of any depth, and under a prefix only
+  // known here (Read the Docs). rustdoc tells each page the path to the root
+  // of its output, api/rust/, so the site root is two levels above it.
+  (function () {
+    var vars = document.querySelector('meta[name="rustdoc-vars"]');
+    var link = document.getElementById("doc0-back-link");
+    if (!vars || !link) return;
+    var rustRoot = new URL(vars.getAttribute("data-root-path"), window.location.href);
+    link.href = new URL("../../index.html", rustRoot).href;
+  })();
+</script>

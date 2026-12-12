@@ -17,6 +17,7 @@
 @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/bricolage-grotesque-latin-600-normal.woff2") format("woff2"); }
 
+/* doc0-palette:start */
 :root {
   color-scheme: light;
 
@@ -133,6 +134,8 @@
     --doc0-warning-title: #e8b066;
   }
 }
+
+/* doc0-palette:end */
 
 /* ---------------------------------------------------------------- base */
 

@@ -9,6 +9,7 @@ and built in their own virtualenv, and only run with ``pytest -m slow``.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -98,13 +99,40 @@ def test_external_corpus_project_is_green(tmp_path: Path, name: str):
         run(["git", "clone", "-q", "--depth", "1", "--branch", entry["ref"], entry["git"], checkout])
     project = checkout / entry.get("subdir", "")
     run(["uv", "venv", "-q", "--python", sys.executable, venv])
+    # A Cargo project is not installed: doc0 reads it where it is.
+    installed = [project] if entry.get("python", True) else []
     run(["uv", "pip", "install", "-q", "--python", venv / "bin" / "python",
-         project, DOC0_ROOT, *entry.get("install", [])])
+         *installed, DOC0_ROOT, *entry.get("install", [])])
 
     result = run([venv / "bin" / "doc0", "build"], cwd=project, check=False)
 
     assert result.returncode == 0, result.stdout[-3000:]
-    check_pages(project / "dist" / "docs", entry["pages"], exact=False)
+    build_dir = project / "dist" / "docs"
+    check_pages(build_dir, entry.get("pages", {}), exact=False)
+    if "crates" in entry:
+        check_rustdoc(build_dir, entry["crates"], entry.get("excluded", []))
+        tested = run([venv / "bin" / "doc0", "test"], cwd=project, check=False)
+        assert tested.returncode == 0, tested.stdout[-3000:]
+
+
+def check_rustdoc(build_dir: Path, crates: list[str], excluded: list[str]) -> None:
+    """
+    Check that the rustdoc pages of ``crates`` exist, carry the doc0
+    stylesheet and are the ones ``api/rust.html`` lists; and that the
+    ``excluded`` crates are nowhere.
+    """
+    rust_page = (build_dir / "api" / "rust.html").read_text()
+    for crate in crates:
+        index = build_dir / "api" / "rust" / crate / "index.html"
+        assert index.is_file(), f"missing rustdoc of {crate}"
+        stylesheet = re.search(r'href="([^"]*theme[^"]*\.css)"', index.read_text())
+        assert stylesheet, f"{crate} does not link the extra stylesheet"
+        assert "--doc0-bg" in (index.parent / stylesheet[1]).read_text()
+        assert "doc0-back-link" in index.read_text()
+        assert f'href="rust/{crate}/index.html"' in rust_page
+    for crate in excluded:
+        assert not (build_dir / "api" / "rust" / crate).exists()
+        assert f"rust/{crate}/" not in rust_page
 
 
 def run(

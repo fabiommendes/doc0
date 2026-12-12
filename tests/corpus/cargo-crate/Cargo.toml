@@ -1,0 +1,8 @@
+[package]
+name = "tiny-geometry"
+version = "0.3.1"
+edition = "2021"
+description = "Areas of simple shapes."
+authors = ["Ada Lovelace <ada@example.com>"]
+readme = "README.md"
+repository = "https://example.com/tiny-geometry"

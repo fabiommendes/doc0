@@ -1,0 +1,69 @@
+/* doc0 look for rustdoc pages (rustdoc 1.94, passed with --extend-css).
+ *
+ * Only custom properties: rustdoc's own variables, set from the --doc0-*
+ * tokens of the doc0 theme. The palette (:root and [data-theme="dark"]
+ * blocks of doc0.css) is prepended by doc0 when it builds the crate docs,
+ * so the tokens exist here and stay in one place.
+ */
+
+:root[data-theme="light"],
+:root:not([data-theme]),
+:root[data-theme="dark"] {
+  --main-background-color: var(--doc0-bg);
+  --main-color: var(--doc0-fg);
+  --border-color: var(--doc0-border);
+  --headings-border-bottom-color: var(--doc0-border);
+  --right-side-color: var(--doc0-fg-muted);
+  --code-attribute-color: var(--doc0-fg-muted);
+  --toggles-color: var(--doc0-fg-muted);
+  --button-background-color: var(--doc0-bg);
+
+  --sidebar-background-color: var(--doc0-bg-sidebar);
+  --sidebar-background-color-hover: var(--doc0-bg-hover);
+  --sidebar-border-color: var(--doc0-border);
+  --sidebar-current-link-background-color: var(--doc0-bg);
+  --sidebar-link-color: var(--doc0-accent);
+  --src-sidebar-background-selected: var(--doc0-bg);
+  --src-sidebar-background-hover: var(--doc0-bg-hover);
+
+  --code-block-background-color: var(--doc0-bg-code);
+  --codeblock-link-background: var(--doc0-bg-hover);
+  --table-alt-row-background-color: var(--doc0-bg-code);
+  --kbd-color: var(--doc0-fg);
+  --kbd-background: var(--doc0-bg-code);
+  --kbd-box-shadow-color: var(--doc0-border-strong);
+
+  --link-color: var(--doc0-accent);
+  --assoc-item-link-color: var(--doc0-accent);
+  --mod-link-color: var(--doc0-accent);
+  --keyword-link-color: var(--doc0-accent);
+  --attribute-link-color: var(--doc0-accent);
+  --type-link-color: var(--doc0-sig-type);
+  --trait-link-color: var(--doc0-sig-type);
+  --function-link-color: var(--doc0-accent);
+  --macro-link-color: var(--doc0-accent);
+
+  --target-background-color: var(--doc0-accent-soft);
+  --target-border-color: var(--doc0-accent);
+  --src-line-number-highlighted-background-color: var(--doc0-accent-soft);
+  --stab-background-color: var(--doc0-warning-bg);
+  --stab-code-color: var(--doc0-fg);
+  --warning-border-color: var(--doc0-warning-border);
+
+  --code-highlight-kw-color: var(--doc0-sig-keyword);
+  --code-highlight-kw-2-color: var(--doc0-sig-keyword);
+  --code-highlight-string-color: var(--doc0-code-string);
+  --code-highlight-comment-color: var(--doc0-fg-muted);
+  --code-highlight-doc-comment-color: var(--doc0-fg);
+
+  --search-color: var(--doc0-fg);
+  --search-input-focused-border-color: var(--doc0-focus);
+  --search-results-alias-color: var(--doc0-fg);
+  --search-tab-button-selected-border-top-color: var(--doc0-accent);
+  --search-tab-button-selected-background: var(--doc0-bg);
+  --search-tab-button-not-selected-border-top-color: var(--doc0-bg-sidebar);
+  --search-tab-button-not-selected-background: var(--doc0-bg-sidebar);
+  --settings-input-color: var(--doc0-accent);
+  --sidebar-resizer-hover: var(--doc0-accent);
+  --sidebar-resizer-active: var(--doc0-accent);
+}

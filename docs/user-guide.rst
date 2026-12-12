@@ -384,8 +384,8 @@ Rust projects
 
 doc-zero documents Python projects with a Rust extension built by
 `maturin <https://www.maturin.rs>`_ and PyO3. It documents the Python API
-that the extension exposes, not the Rust code. Pure Cargo crates are not
-supported yet.
+that the extension exposes, not the Rust code. To document a Rust crate
+itself, see `Rust crates`_.
 
 **Layout.** With ``build-backend = "maturin"``, doc-zero follows maturin's own
 rules. The module name is ``[tool.maturin] module-name``, else ``[lib] name``
@@ -420,6 +420,68 @@ extension exposes: PyO3 turns it into ``__doc__``.
 needs the Rust toolchain. The ``.readthedocs.yml`` that doc-zero generates for
 a maturin project has ``build.tools.rust: latest``. If you already have your
 own ``.readthedocs.yml``, add it there.
+
+Rust crates
+-----------
+
+A directory with a ``Cargo.toml`` that has a ``[package]`` or ``[workspace]``
+table, and no ``pyproject.toml``, is a Rust project. The commands are the same
+as for Python:
+
+.. code-block:: bash
+
+   uvx doc0 build      # no Python code of the project is imported
+   uvx doc0 test       # cargo test --doc --workspace
+
+doc-zero needs ``cargo`` in the ``PATH``. It reads the project through
+``cargo metadata`` and uses the environment as it is: ``RUSTC_WRAPPER``,
+``RUSTFLAGS`` and the like apply to the ``cargo doc`` it runs. If the project
+has a ``pyproject.toml`` too (a maturin project), it is a Python project, see
+`Rust projects`_.
+
+**What the site has.** The home page comes from the ``readme`` of the package
+(a Markdown file), else from ``README.md``. The name, version, authors and the
+``homepage``, ``repository`` and ``documentation`` links come from the
+manifest, including what a package inherits from its workspace. The Rust API
+is the output of ``cargo doc``, with the look of the doc0 theme, in
+``dist/docs/api/rust/<crate>/``. Sphinx adds a page, ``api/rust``, that links
+each crate, and the ``doc0`` theme lists the crates in its sidebar. The
+rustdoc pages have a link back to the home page of the site.
+
+**Which crates.** In a workspace, doc-zero documents the members that have a
+library (``lib``, ``rlib`` or ``proc-macro``) and are not ``publish = false``,
+in the order cargo lists them. Binaries, ``xtask`` and private crates are left
+out, and so are libraries with ``doc = false``. If no crate qualifies,
+doc-zero warns and builds the guides only.
+
+If the project root is a member of a workspace whose root is in a directory
+above it, doc-zero documents only that package, and ``doc0 test`` runs
+``cargo test --doc -p <package>`` instead of ``--workspace``. To document the
+whole workspace, run doc-zero in the workspace root.
+
+**Configuration.** The table is ``[package.metadata.doc-zero]``, or
+``[workspace.metadata.doc-zero]`` in a virtual workspace (one without a
+``[package]``):
+
+.. code-block:: toml
+
+   [workspace.metadata.doc-zero]
+   name = "My project"   # the project name of a virtual workspace
+   theme = "doc0"
+
+A virtual workspace has no package name or version. Its name is ``name`` in
+that table, or else the name of the directory; it shows no version.
+
+**Read the Docs.** The generated ``.readthedocs.yml`` has
+``build.tools.rust: latest`` and does not run ``pip install .``: it installs
+doc-zero only, since there is no Python package.
+
+**Limits.** ``cargo doc`` runs with the default features and its own target
+directory, ``target/doc0``. ``[package.metadata.docs.rs]`` is not read. A
+``RUSTDOCFLAGS`` variable replaces the flags that doc-zero passes (cargo gives
+it precedence over the configuration), and the look of the doc0 theme is lost.
+``doc0 serve`` serves the guides and the ``api/rust`` page, but does not run
+rustdoc: run ``doc0 build`` to update the crate pages.
 
 CLI reference
 -------------

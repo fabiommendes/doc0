@@ -129,13 +129,13 @@ def test_commands_accept_a_root_option(tmp_path, monkeypatch, fake_sphinx):
 
 
 @pytest.mark.parametrize("command", ["init", "build", "serve", "test"])
-def test_missing_pyproject_is_a_clean_error(tmp_path, monkeypatch, fake_sphinx, command):
+def test_missing_manifest_is_a_clean_error(tmp_path, monkeypatch, fake_sphinx, command):
     monkeypatch.chdir(tmp_path)
 
     result = runner.invoke(app, [command])
 
     assert result.exit_code == 1
-    assert "error: No pyproject.toml found" in result.output
+    assert "error: No supported project found" in result.output
     assert "Traceback" not in result.output
 
 

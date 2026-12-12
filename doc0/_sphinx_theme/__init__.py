@@ -13,6 +13,10 @@ The generated ``conf.py`` hands the theme what only doc0 knows through
 ``doc0_modules``
     Dotted names of the public modules, in documentation order. The API
     page of a module is ``api/<name>``.
+``doc0_external``
+    Optional. ``[label, href]`` pairs of API pages that are not Sphinx
+    documents (rustdoc output), listed after the modules. ``href`` is
+    relative to the root of the output.
 ``doc0_links``
     ``[label, url]`` pairs from ``[project.urls]``.
 """
@@ -37,6 +41,10 @@ INDEX_FILENAME = "doc0-index.js"
 
 #: The generated API pages live in ``api/``, see ``doc0.base.Doc0.generate``.
 API_DIR = "api"
+
+#: The documents the toctree of the index uses to enter the API: the guides
+#: navigation leaves them out (see ``_guides_toctree``).
+API_ENTRIES = ("_index", "rust")
 
 
 def setup(app: Sphinx) -> ExtensionMetadata:
@@ -67,11 +75,15 @@ def _add_navigation(
     the dark palette.
     """
     modules: list[str] = list(context.get("doc0_modules") or [])
-    context["doc0_nav_modules"] = [_split_prefix(name, modules) for name in modules]
+    external = [
+        {"name": label, "prefix": "", "rest": label, "href": href}
+        for label, href in context.get("doc0_external") or []
+    ]
+    context["doc0_nav_modules"] = [_split_prefix(name, modules) for name in modules] + external
     context["doc0_api_module"] = next(
         (name for name in modules if pagename == f"{API_DIR}/{name}"), None
     )
-    context["doc0_guides_toc"] = _guides_toctree(app, pagename, bool(modules))
+    context["doc0_guides_toc"] = _guides_toctree(app, pagename, bool(modules or external))
 
 
 def _split_prefix(name: str, modules: list[str]) -> dict[str, str]:
@@ -99,10 +111,12 @@ def _guides_toctree(app: Sphinx, pagename: str, has_api: bool) -> str:
         titles_only=True,
     )
     if tree is not None and has_api:
-        api_uri = app.builder.get_relative_uri(pagename, f"{API_DIR}/_index")
+        api_uris = {
+            app.builder.get_relative_uri(pagename, f"{API_DIR}/{entry}") for entry in API_ENTRIES
+        }
         for item in list(tree.findall(nodes.list_item)):
             link = item.next_node(nodes.reference)
-            if link is not None and link.get("refuri", "").partition("#")[0] == api_uri:
+            if link is not None and link.get("refuri", "").partition("#")[0] in api_uris:
                 item.parent.remove(item)
     if tree is None or not any(True for _ in tree.findall(nodes.list_item)):
         return ""

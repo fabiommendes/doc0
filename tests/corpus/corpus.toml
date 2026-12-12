@@ -20,6 +20,11 @@
 # toolchain to install, which `needs` lists as executables: the test is
 # skipped when one is missing. Like the others, it is installed non
 # editable, so the compiled extension lands in the virtualenv.
+#
+# A Cargo project sets `python = false` (only doc0 is installed) and lists
+# `crates`, whose rustdoc pages must be in api/rust/ and listed by
+# api/rust.html, and `excluded` crates that must not be. `doc0 test` must
+# pass too.
 
 [local.mdq-like.pages]
 "api/mdq_like.html" = ["mdq_like.Question", "mdq_like.Diagnostic"]
@@ -83,3 +88,16 @@ needs = ["cargo"]
 
 [external.maturin-flat.pages]
 "api/maturin_flat.html" = ["maturin_flat.multiply"]
+
+[external.cargo-crate]
+path = "cargo-crate"
+needs = ["cargo"]
+python = false
+crates = ["tiny_geometry"]
+
+[external.cargo-workspace]
+path = "cargo-workspace"
+needs = ["cargo"]
+python = false
+crates = ["greek_alpha"]
+excluded = ["greek_beta", "greek_tool"]

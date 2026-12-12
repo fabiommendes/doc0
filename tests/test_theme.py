@@ -587,6 +587,8 @@ def test_wheel_installs_the_theme_and_builds_without_doc0_in_the_process(tmp_pat
         "static/fonts/ibm-plex-sans-latin-400-normal.woff2",
     ]:
         assert f"doc0/_sphinx_theme/{name}" in names, name
+    # The look of the rustdoc pages of Cargo projects.
+    assert {"doc0/_rustdoc/rustdoc.css", "doc0/_rustdoc/back-bar.html"} <= names
 
     project, venv = tmp_path / "showcase", tmp_path / "venv"
     shutil.copytree(CORPUS / "showcase", project)

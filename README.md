@@ -14,6 +14,8 @@ it creates a very decent documentation out of the box. Rust has a similar
 experience with RustDoc. In comparison, both Sphinx and MkDocs are very powerful
 but somewhat clunky to use and configure.
 
+It also documents Rust crates and workspaces (a `Cargo.toml`), with the API from `cargo doc`.
+
 ## How does it work?
 
 `doc-zero` introspect your codebase and creates a Sphinx project under the hood. In

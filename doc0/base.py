@@ -9,8 +9,9 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any, Iterator, TypedDict
 
+from .cargo import CargoAdapter
 from .errors import Doc0Error
-from .project import LanguageAdapter, ProjectMetadata
+from .project import LanguageAdapter, NavLink, ProjectMetadata
 from .pyproject import PyProject
 from .python import PythonAdapter
 from .readme import readme_body
@@ -61,9 +62,9 @@ build:
   tools:
     python: "3.13"{tools}
   # doc0 generates the Sphinx project and builds it: Read the Docs only
-  # hosts the result. Installing the project lets doc0 import it.
+  # hosts the result.{import_note}
   commands:
-    - python -m pip install -r {docs}/requirements.txt .
+    - python -m pip install -r {docs}/requirements.txt{project}
     - python -P -m doc0 build
     - mkdir -p $READTHEDOCS_OUTPUT
     - cp -r dist/docs $READTHEDOCS_OUTPUT/html
@@ -119,7 +120,7 @@ class Doc0:
         resolved via ``doc0.theme.resolve_theme`` (CLI value, else
         ``[tool.doc-zero] theme`` in pyproject.toml, else the default).
 
-        Raises ``Doc0Error`` if the project has no pyproject.toml.
+        Raises ``Doc0Error`` if the project has no supported manifest.
         """
         root = root or Path.cwd()
         adapter = detect_adapter(root)
@@ -182,6 +183,7 @@ class Doc0:
         conf = Conf.from_metadata(metadata, theme=self.theme, license_text=_read_license(root))
         conf.sys_path = api.sys_path
         conf.modules = api.modules
+        conf.external = list(api.external)
         index = Index(
             # Known quirk, kept on purpose: a project without a name gets
             # "Welcome to the None documentation!".
@@ -191,7 +193,7 @@ class Doc0:
             user_guides=_select_diataxis_entry(doc_root, "user-guide"),
             explanations=_select_diataxis_entry(doc_root, "explanation"),
             concepts=_select_diataxis_entry(doc_root, "concept"),
-            api_modules=api.modules,
+            api_entry=api.entry,
         )
 
         rst_notice = f".. {GENERATED_NOTICE}\n\n"
@@ -220,6 +222,12 @@ class Doc0:
         files[root / ".readthedocs.yml"] = DocFile(
             READTHEDOCS_TEMPLATE.format(
                 docs=docs_rel,
+                project=" ." if api.rtd_install_project else "",
+                import_note=(
+                    " Installing the project lets doc0 import it."
+                    if api.rtd_install_project
+                    else ""
+                ),
                 tools="".join(f'\n    {tool}: "{version}"' for tool, version in api.rtd_tools.items()),
             ),
             policy=WritePolicy.IF_MISSING,
@@ -237,7 +245,9 @@ class Doc0:
         Build the documentation using sphinx.
 
         Returns Sphinx's exit status: 0 on success. In strict mode, Sphinx
-        warnings are errors.
+        warnings are errors. After a successful Sphinx build, the adapter
+        finishes the output (``LanguageAdapter.post_build``) and its status
+        is returned.
         """
         from sphinx.cmd.build import main
 
@@ -245,7 +255,8 @@ class Doc0:
         args = [str(self.doc_root), str(self.build_dir)]
         if self.strict:
             args += ["-W", "--keep-going"]
-        return main(args)
+        status = main(args)
+        return status or self.adapter.post_build(self.build_dir)
 
     def serve(self, *, force: bool = False) -> None:
         """
@@ -303,7 +314,9 @@ class Index:
 
     # Reference is concepts + api documentation
     concepts: str | None = None
-    api_modules: list[str] = field(default_factory=list)
+
+    #: Sphinx document of the API reference, if there is one.
+    api_entry: str | None = None
 
     def render(self) -> str:
         """
@@ -338,8 +351,8 @@ class Index:
         for docname in sections:
             if docname:
                 yield f"   {docname}"
-        if self.api_modules:
-            yield "   api/_index"
+        if self.api_entry:
+            yield f"   {self.api_entry}"
 
 
 @dataclass
@@ -366,6 +379,13 @@ class Conf:
 
     #: ``(label, url)`` pairs from ``[project.urls]``, for the doc0 theme.
     links: list[tuple[str, str]] = field(default_factory=list)
+
+    #: API pages outside Sphinx (rustdoc), for the doc0 theme navigation.
+    external: list[NavLink] = field(default_factory=list)
+
+    #: Whether the doc0 theme reads a missing version from the installed
+    #: distribution.
+    read_installed_version: bool = False
 
     @staticmethod
     def from_metadata(
@@ -407,6 +427,7 @@ class Conf:
             release=metadata.version,
             theme=theme,
             links=list(metadata.links),
+            read_installed_version=metadata.read_installed_version,
         )
 
     def render(self) -> str:
@@ -448,7 +469,7 @@ class Conf:
         What only doc0 knows and the doc0 theme needs (see
         ``doc0._sphinx_theme``), plus the autodoc settings its look relies on.
         """
-        if not self.release and self.project:
+        if self.read_installed_version and not self.release and self.project:
             yield ""
             yield "# Dynamic version: read it from the installed distribution."
             yield "from importlib.metadata import PackageNotFoundError, version as _version"
@@ -460,6 +481,8 @@ class Conf:
         yield "html_context = {"
         yield f"    'doc0_modules': {self.modules!r},"
         yield f"    'doc0_links': {[list(link) for link in self.links]!r},"
+        if self.external:
+            yield f"    'doc0_external': {[list(link) for link in self.external]!r},"
         yield "}"
         yield "# The module is already in the page title and the navigation."
         yield "add_module_names = False"
@@ -547,11 +570,20 @@ def detect_adapter(root: Path) -> LanguageAdapter:
     """
     The language adapter for the project at ``root``, from its manifest.
 
+    ``pyproject.toml`` comes first, so a maturin project (which also has a
+    ``Cargo.toml``) is a Python project. Without it, a ``Cargo.toml`` with a
+    ``[package]`` or ``[workspace]`` table is a Rust project.
+
     Raises ``Doc0Error`` if no supported manifest is found.
     """
     if (root / "pyproject.toml").is_file():
         return PythonAdapter.from_root(root)
-    raise Doc0Error(f"No pyproject.toml found in {root}: is this a Python project root?")
+    if CargoAdapter.accepts(root):
+        return CargoAdapter(root)
+    raise Doc0Error(
+        f"No supported project found in {root}: expected a pyproject.toml, "
+        "or a Cargo.toml with a [package] or [workspace] table"
+    )
 
 
 def _readme_content(metadata: ProjectMetadata) -> str:

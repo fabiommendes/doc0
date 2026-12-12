@@ -18,6 +18,7 @@ from .tree import DocFile
 
 __all__ = [
     "Author",
+    "NavLink",
     "ProjectMetadata",
     "ProjectConfig",
     "ApiDocs",
@@ -33,6 +34,17 @@ class Author(NamedTuple):
 
     name: str | None
     email: str | None
+
+
+class NavLink(NamedTuple):
+    """
+    A link in the navigation of the doc0 theme.
+    """
+
+    label: str
+
+    #: Relative to the root of the HTML output (e.g. ``api/rust/crate/index.html``).
+    href: str
 
 
 @dataclass(frozen=True)
@@ -58,6 +70,10 @@ class ProjectMetadata:
 
     #: ``(label, url)`` pairs, in manifest order.
     links: tuple[tuple[str, str], ...] = ()
+
+    #: Whether a project without a static version has one at build time, from
+    #: the installed distribution (the doc0 theme's ``conf.py`` reads it).
+    read_installed_version: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,16 +110,26 @@ class ApiDocs:
     #: signatures of their files (see ``doc0.tree.DocTree``).
     owned_dirs: dict[Path, tuple[str, ...]] = field(default_factory=dict)
 
-    #: Names of the API pages under ``api/``, in navigation order. Both the
-    #: index toctree and the doc0 theme navigation use it; pages that aren't
-    #: Sphinx documents (e.g. rustdoc output) will need their own field.
+    #: Names of the API pages under ``api/``, in navigation order, that are
+    #: Sphinx documents ``api/<name>``. The doc0 theme lists them.
     modules: list[str] = field(default_factory=list)
+
+    #: API pages that are not Sphinx documents (e.g. rustdoc output), listed
+    #: by the doc0 theme after ``modules``.
+    external: list[NavLink] = field(default_factory=list)
+
+    #: The Sphinx document the index toctree links to, if the project has an
+    #: API reference (e.g. ``api/_index``).
+    entry: str | None = None
 
     #: Directories put first on ``sys.path`` by conf.py, relative to it.
     sys_path: list[str] = field(default_factory=list)
 
     #: Extra Read the Docs ``build.tools`` (e.g. ``{"rust": "latest"}``).
     rtd_tools: dict[str, str] = field(default_factory=dict)
+
+    #: Whether the Read the Docs build installs the project (``pip install .``).
+    rtd_install_project: bool = True
 
 
 class Watch(NamedTuple):
@@ -153,6 +179,14 @@ class LanguageAdapter(Protocol):
     def test(self, *, strict: bool) -> int:
         """
         Run the documentation tests. Returns 0 if all passed, else 1.
+        """
+        ...
+
+    def post_build(self, build_dir: Path) -> int:
+        """
+        Called by ``Doc0.build`` after Sphinx succeeded, with the HTML output
+        directory. Returns 0 on success: any other status is the status of
+        the build.
         """
         ...
 

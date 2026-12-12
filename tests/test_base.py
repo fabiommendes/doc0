@@ -156,8 +156,8 @@ def test_load_reports_invalid_toml_as_a_doc0_error(tmp_path):
         Doc0.load(tmp_path)
 
 
-def test_load_requires_a_pyproject_toml(tmp_path):
-    with pytest.raises(Doc0Error, match="No pyproject.toml"):
+def test_load_requires_a_supported_manifest(tmp_path):
+    with pytest.raises(Doc0Error, match="No supported project"):
         Doc0.load(tmp_path)
 
 

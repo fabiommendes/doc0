@@ -1,0 +1,6 @@
+[workspace]
+members = ["alpha", "beta", "tool"]
+resolver = "2"
+
+[workspace.metadata.doc-zero]
+name = "Greek Letters"

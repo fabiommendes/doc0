@@ -64,7 +64,7 @@
     <h2 id="nav-modules">Modules</h2>
     <ul class="modules">
       {%- for module in doc0_nav_modules %}
-      <li data-module="{{ module.name|e }}"{% if module.prefix %} class="sub"{% endif %}><a href="{{ pathto('api/' ~ module.name) }}"{% if module.name == doc0_api_module %} aria-current="page"{% endif %}>{% if module.prefix %}<span class="prefix">{{ module.prefix|e }}</span>{% endif %}{{ module.rest|e }}</a></li>
+      <li data-module="{{ module.name|e }}"{% if module.prefix %} class="sub"{% endif %}><a href="{{ pathto(module.href, 1) if module.href else pathto('api/' ~ module.name) }}"{% if module.name == doc0_api_module %} aria-current="page"{% endif %}>{% if module.prefix %}<span class="prefix">{{ module.prefix|e }}</span>{% endif %}{{ module.rest|e }}</a></li>
       {%- endfor %}
     </ul>
     <p class="filter-empty modules-empty" hidden>No module or name matches.</p>
