@@ -488,6 +488,62 @@ crates that did not change, so only an edited crate is documented again. The
 pages are made from scratch when the documented crates, the stylesheet of
 doc-zero or its version change.
 
+TypeScript projects
+-------------------
+
+A directory with a ``package.json`` and a ``tsconfig.json`` (or a ``types``
+field in ``package.json``), and no ``pyproject.toml`` or ``Cargo.toml``, is a
+TypeScript project. The commands are the same as for Python:
+
+.. code-block:: bash
+
+   npm ci              # TypeDoc must be installed in the project
+   uvx doc0 build      # no Python code of the project is imported
+   uvx doc0 test       # TypeScript has no doctests: warns and passes
+
+**Requirements.** doc-zero needs ``node`` in the ``PATH`` and uses the
+TypeDoc of your project, ``node_modules/.bin/typedoc``: add ``typedoc`` to the
+``devDependencies`` and install the dependencies before running doc-zero.
+If TypeDoc or node is missing, doc-zero stops and says so. The TypeDoc
+version, the TypeScript version and ``typedoc.json`` are yours: doc-zero
+passes only the output directory, ``--sort source-order``, the look of the
+doc0 theme and, with ``--strict``, ``--treatWarningsAsErrors``. Every other
+option comes from your ``typedoc.json``.
+
+**What the site has.** The home page comes from ``README.md``. The name,
+version, authors (``author`` and ``contributors``) and the ``homepage``,
+``repository`` and ``bugs`` links come from ``package.json``. The API is the
+output of TypeDoc, with the look of the doc0 theme, in
+``dist/docs/api/ts/``. Sphinx adds a page, ``api/ts``, that links to it and
+lists the subpaths of ``exports``. TypeDoc picks the entry points itself
+from ``exports``, and the pages have a link back to the home page of the
+site. Members are in the order of the source (``--sort source-order``).
+
+**Configuration.** The ``"doc-zero"`` key of ``package.json``:
+
+.. code-block:: json
+
+   {
+     "name": "my-lib",
+     "doc-zero": { "theme": "doc0" }
+   }
+
+**Read the Docs.** The generated ``.readthedocs.yml`` has
+``build.tools.nodejs: latest`` and does not run ``pip install .``. It
+installs the dependencies by the lockfile at the project root: ``npm ci``
+(``package-lock.json``), ``pnpm install --frozen-lockfile``
+(``pnpm-lock.yaml``) or ``yarn install --immutable`` (``yarn.lock`` with
+a ``.yarnrc.yml``, Yarn 2+) or ``yarn install --frozen-lockfile`` (Yarn 1).
+Without a lockfile it runs ``npm install``, and doc-zero warns that the
+build is not reproducible. Commit a lockfile.
+
+**Limits.** Monorepos (``workspaces`` in ``package.json``) are not supported
+yet, and doc-zero says so. JavaScript without types and packages that ship
+only ``.d.ts`` files are out of scope. ``doc0 serve`` watches
+``package.json``, ``tsconfig.json`` and ``src/`` (or the project root, without
+``src/``), but not ``node_modules``, ``.git`` or ``dist``, and runs TypeDoc
+after each rebuild of the guides.
+
 CLI reference
 -------------
 

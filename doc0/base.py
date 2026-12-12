@@ -17,6 +17,7 @@ from .python import PythonAdapter
 from .readme import readme_body
 from .theme import DOC0_THEME, resolve_theme
 from .tree import GENERATED_NOTICE, DocFile, DocTree, WritePolicy
+from .typescript import TypeScriptAdapter
 from .util import first_existing
 
 log = getLogger(__name__)
@@ -123,7 +124,7 @@ class Doc0:
         Raises ``Doc0Error`` if the project has no supported manifest.
         """
         root = root or Path.cwd()
-        adapter = detect_adapter(root)
+        adapter = detect_adapter(root, strict=strict)
         resolved_theme = resolve_theme(theme, adapter.config())
 
         return Doc0(
@@ -295,6 +296,8 @@ class Doc0:
                 sys.executable, "-P", "-m", "doc0", "post-build",
                 "--root", str(self.root),
             ]  # fmt: skip
+            if self.strict:
+                post_build_command.append("--strict")
             args += ["--post-build", shlex.join(post_build_command)]
         main(args)
 
@@ -582,7 +585,7 @@ def _read_license(root: Path) -> str | None:
     return license_path.read_text() if license_path else None
 
 
-def detect_adapter(root: Path) -> LanguageAdapter:
+def detect_adapter(root: Path, *, strict: bool = False) -> LanguageAdapter:
     """
     The language adapter for the project at ``root``, from its manifest.
 
@@ -590,15 +593,21 @@ def detect_adapter(root: Path) -> LanguageAdapter:
     ``Cargo.toml``) is a Python project. Without it, a ``Cargo.toml`` with a
     ``[package]`` or ``[workspace]`` table is a Rust project.
 
+    ``strict`` is the setting of ``Doc0.load``, for the adapters whose
+    ``post_build`` needs it (TypeScript: TypeDoc warnings are errors).
+
     Raises ``Doc0Error`` if no supported manifest is found.
     """
     if (root / "pyproject.toml").is_file():
         return PythonAdapter.from_root(root)
     if CargoAdapter.accepts(root):
         return CargoAdapter(root)
+    if TypeScriptAdapter.accepts(root):
+        return TypeScriptAdapter(root, strict=strict)
     raise Doc0Error(
         f"No supported project found in {root}: expected a pyproject.toml, "
-        "or a Cargo.toml with a [package] or [workspace] table"
+        "a Cargo.toml with a [package] or [workspace] table, "
+        "or a package.json with a tsconfig.json or a types field"
     )
 
 

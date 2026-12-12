@@ -22,7 +22,15 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 
-from .embed import copy_fonts, doc0_version, locked, palette_css, read_text, write_if_changed
+from .embed import (
+    copy_fonts,
+    doc0_version,
+    escape_rst,
+    locked,
+    palette_css,
+    read_text,
+    write_if_changed,
+)
 from .errors import Doc0Error
 from .project import (
     ApiDocs,
@@ -364,8 +372,8 @@ def render_rust_page(crates: list[Crate], *, summary: bool = False) -> str:
         lines += [
             f"   * - `{crate.name} <rust/{crate.name}/index.html>`__",
             "     - ``crate``",
-            f"     - {_escape_rst(crate.version)}",
-            f"     - {_escape_rst(crate.description or '')}".rstrip(),
+            f"     - {escape_rst(crate.version)}",
+            f"     - {escape_rst(crate.description or '')}".rstrip(),
         ]
     return "\n".join(lines)
 
@@ -393,14 +401,6 @@ def _stamp(crates: list[Crate], stylesheet: Path, back_bar: Path) -> str:
         digest.update(part)
     crate_names = ",".join(sorted(crate.package for crate in crates))
     return f"{doc0_version()}\n{crate_names}\n{digest.hexdigest()}\n"
-
-
-def _escape_rst(text: str) -> str:
-    """
-    Escape the characters of ``text`` that reST would read as markup, and
-    join its lines.
-    """
-    return re.sub(r"([\\*`|_\[\]<>])", r"\\\1", " ".join(text.split()))
 
 
 def _parse_author(text: str) -> Author:

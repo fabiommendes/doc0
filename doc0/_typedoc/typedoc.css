@@ -1,0 +1,91 @@
+/* doc0 look for TypeDoc pages (TypeDoc 0.28, passed with --customCss).
+ *
+ * Almost only custom properties: TypeDoc's own variables, set from the
+ * --doc0-* tokens of the doc0 theme. The palette (:root and [data-theme="dark"]
+ * blocks of doc0.css) is prepended by doc0 when it builds the pages, so the
+ * tokens exist here and stay in one place.
+ *
+ * TypeDoc puts its styles in @layer typedoc, so the unlayered rules here win
+ * whatever the specificity, and --color-* are set directly (not the
+ * --light-color-* and --dark-color-* it derives them from): the doc0 tokens
+ * already change with the theme. The kind colors (--color-ts-*) and the
+ * alert colors stay as TypeDoc ships them. highlight.css is not in a layer,
+ * so --code-background needs the specificity of its :root[data-theme] rules.
+ * TypeDoc sets data-theme="os" when following the system, which typescript.py
+ * handles by widening the palette's dark selector.
+ *
+ * The TypeDoc HTML this file depends on, to check after a TypeDoc upgrade
+ * (everything else is a variable):
+ *   - body: the font. code, pre, .tsd-signature: the mono font (TypeDoc
+ *     sets Menlo on these selectors, no variable).
+ *   - h1, h2, h3, h4: the heading font, as in the doc0 theme.
+ *   - .site-menu > .doc0-back: the back link, which back-link.js adds at the
+ *     top of the sidebar (.doc0-back is doc0's own class).
+ *
+ * The fonts are copied next to this file's output, to doc0-fonts/, by
+ * TypeScriptAdapter.post_build.
+ */
+
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-italic.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/bricolage-grotesque-latin-600-normal.woff2") format("woff2"); }
+
+:root,
+:root[data-theme] {
+  --color-background: var(--doc0-bg);
+  --color-background-secondary: var(--doc0-bg-sidebar);
+  --color-background-active: var(--doc0-bg-hover);
+  --color-background-warning: var(--doc0-warning-bg);
+  --color-warning-text: var(--doc0-fg);
+  --color-accent: var(--doc0-border-strong);
+  --color-active-menu-item: var(--doc0-bg-hover);
+  --color-text: var(--doc0-fg);
+  --color-contrast-text: var(--doc0-sig-name);
+  --color-text-aside: var(--doc0-fg-muted);
+  --color-icon-background: var(--doc0-bg-sidebar);
+  --color-icon-text: var(--doc0-fg);
+  --color-comment-tag-text: var(--doc0-fg);
+  --color-comment-tag: var(--doc0-bg-code);
+  --color-link: var(--doc0-accent);
+  --color-focus-outline: var(--doc0-focus);
+  --color-document: var(--doc0-fg);
+  --code-background: var(--doc0-bg-code);
+}
+
+body {
+  font-family: var(--doc0-font-body);
+}
+
+code,
+pre,
+.tsd-signature {
+  font-family: var(--doc0-font-mono);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--doc0-font-heading);
+}
+
+/* The back link, at the top of the sidebar. */
+.site-menu > .doc0-back {
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--doc0-border);
+  font-size: 0.8125rem;
+}
+
+.site-menu > .doc0-back a {
+  text-decoration: none;
+}
+
+.site-menu > .doc0-back a:hover,
+.site-menu > .doc0-back a:focus-visible {
+  text-decoration: underline;
+}

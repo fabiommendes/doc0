@@ -93,16 +93,19 @@ def test_external_corpus_project_is_green(tmp_path: Path, name: str):
         shutil.copytree(
             CORPUS / entry["path"],
             checkout,
-            ignore=shutil.ignore_patterns("target", ".venv", "__pycache__"),
+            ignore=shutil.ignore_patterns("target", ".venv", "__pycache__", "node_modules"),
         )
     else:
         run(["git", "clone", "-q", "--depth", "1", "--branch", entry["ref"], entry["git"], checkout])
     project = checkout / entry.get("subdir", "")
     run(["uv", "venv", "-q", "--python", sys.executable, venv])
-    # A Cargo project is not installed: doc0 reads it where it is.
+    # A Cargo or TypeScript project is not installed: doc0 reads it where it is.
     installed = [project] if entry.get("python", True) else []
     run(["uv", "pip", "install", "-q", "--python", venv / "bin" / "python",
          *installed, DOC0_ROOT, *entry.get("install", [])])
+
+    if (project / "package-lock.json").is_file():
+        run(["npm", "ci", "--no-audit", "--no-fund"], cwd=project)
 
     result = run([venv / "bin" / "doc0", "build"], cwd=project, check=False)
 
@@ -113,6 +116,26 @@ def test_external_corpus_project_is_green(tmp_path: Path, name: str):
         check_rustdoc(build_dir, entry["crates"], entry.get("excluded", []))
         tested = run([venv / "bin" / "doc0", "test"], cwd=project, check=False)
         assert tested.returncode == 0, tested.stdout[-3000:]
+    if "typedoc" in entry:
+        check_typedoc(build_dir, entry["typedoc"])
+
+
+def check_typedoc(build_dir: Path, modules: list[str]) -> None:
+    """
+    Check that the TypeDoc pages of the package and of each of ``modules``
+    exist, carry the doc0 stylesheet, script and fonts, and that
+    ``api/ts.html`` lists the package.
+    """
+    ts_dir = build_dir / "api" / "ts"
+    index = ts_dir / "index.html"
+    assert index.is_file(), "missing TypeDoc index"
+    for module in modules:
+        assert (ts_dir / "modules" / f"{module}.html").is_file(), f"missing TypeDoc module {module}"
+    assert "--doc0-bg" in (ts_dir / "assets" / "custom.css").read_text()
+    assert "Back to docs" in (ts_dir / "assets" / "custom.js").read_text()
+    assert 'src="assets/custom.js"' in index.read_text()
+    assert (ts_dir / "assets" / "doc0-fonts" / "ibm-plex-sans-latin-400-normal.woff2").is_file()
+    assert 'href="ts/index.html"' in (build_dir / "api" / "ts.html").read_text()
 
 
 def check_rustdoc(build_dir: Path, crates: list[str], excluded: list[str]) -> None:

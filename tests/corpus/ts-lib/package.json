@@ -1,0 +1,25 @@
+{
+  "name": "ts-lib",
+  "version": "0.3.0",
+  "description": "Small helpers for the doc0 TypeScript corpus.",
+  "type": "module",
+  "author": "Ada Example <ada@example.com>",
+  "repository": "github:example/ts-lib",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "devDependencies": {
+    "typedoc": "^0.28.20",
+    "typescript": "^6.0.3"
+  },
+  "doc-zero": {
+    "theme": "doc0"
+  }
+}

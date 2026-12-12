@@ -25,6 +25,11 @@
 # `crates`, whose rustdoc pages must be in api/rust/ and listed by
 # api/rust.html, and `excluded` crates that must not be. `doc0 test` must
 # pass too.
+#
+# A TypeScript project (`needs = ["node", "npm"]`, `python = false`) is
+# installed with `npm ci` before the build. Its `typedoc` lists the modules
+# whose TypeDoc pages (api/ts/modules/<name>.html) must exist, and
+# api/ts.html must list the package.
 
 [local.mdq-like.pages]
 "api/mdq_like.html" = ["mdq_like.Question", "mdq_like.Diagnostic"]
@@ -101,3 +106,9 @@ needs = ["cargo"]
 python = false
 crates = ["greek_alpha"]
 excluded = ["greek_beta", "greek_tool"]
+
+[external.ts-lib]
+path = "ts-lib"
+needs = ["node", "npm"]
+python = false
+typedoc = ["server"]

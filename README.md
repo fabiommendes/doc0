@@ -14,7 +14,7 @@ it creates a very decent documentation out of the box. Rust has a similar
 experience with RustDoc. In comparison, both Sphinx and MkDocs are very powerful
 but somewhat clunky to use and configure.
 
-It also documents Rust crates and workspaces (a `Cargo.toml`), with the API from `cargo doc`.
+It also documents Rust crates and workspaces (a `Cargo.toml`), with the API from `cargo doc`, and TypeScript libraries (a `package.json` with a `tsconfig.json`), with the API from TypeDoc.
 
 ## How does it work?
 
