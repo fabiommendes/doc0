@@ -26,6 +26,9 @@
 # api/rust.html, and `excluded` crates that must not be. `doc0 test` must
 # pass too.
 #
+# `force = true` runs `doc0 build --force`, for a project whose docs/
+# already has a hand-written conf.py (doc0 takes it over, as a user would).
+#
 # A TypeScript project (`needs = ["node", "npm"]`, `python = false`) is
 # installed with `npm ci` before the build. Its `typedoc` lists the modules
 # whose TypeDoc pages (api/ts/modules/<name>.html) must exist, and
@@ -66,6 +69,7 @@
 [external.attrs]
 git = "https://github.com/python-attrs/attrs"
 ref = "26.1.0"
+force = true
 
 [external.attrs.pages]
 "api/attr.html" = ["attr.asdict", "attr.attrib", "attr.Attribute"]

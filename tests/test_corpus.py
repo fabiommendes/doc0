@@ -107,7 +107,8 @@ def test_external_corpus_project_is_green(tmp_path: Path, name: str):
     if (project / "package-lock.json").is_file():
         run(["npm", "ci", "--no-audit", "--no-fund"], cwd=project)
 
-    result = run([venv / "bin" / "doc0", "build"], cwd=project, check=False)
+    force = ["--force"] if entry.get("force") else []
+    result = run([venv / "bin" / "doc0", "build", *force], cwd=project, check=False)
 
     assert result.returncode == 0, result.stdout[-3000:]
     build_dir = project / "dist" / "docs"
