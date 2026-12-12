@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -601,7 +602,20 @@ def test_the_rustdoc_stylesheet_has_the_light_and_dark_palette_and_maps_both(tmp
     # The rustdoc variables, for the light and the dark theme, from the tokens.
     assert ':root[data-theme="light"]' in css and ':root[data-theme="dark"]' in css
     assert "--main-background-color: var(--doc0-bg);" in css
-    assert "@font-face" not in css  # the fonts are not shipped to rustdoc
+    # The doc0 fonts, from the folder post_build fills, next to the stylesheet.
+    assert 'url("doc0-fonts/ibm-plex-sans-latin-400-normal.woff2")' in css
+    assert "--font-family: var(--doc0-font-body);" in css
+    assert "--font-family-code: var(--doc0-font-mono);" in css
+
+
+def test_post_build_ships_the_fonts_of_the_stylesheet_next_to_the_rustdoc_pages(tmp_path, fake_cargo):
+    css, _ = built_assets(tmp_path, fake_cargo)
+    doc = Doc0.load(tmp_path)
+    doc.adapter.post_build(doc.build_dir)
+
+    fonts = doc.build_dir / "api" / "rust" / "doc0-fonts"
+    for name in re.findall(r'url\("doc0-fonts/([^"]+)"\)', css):
+        assert (fonts / name).is_file(), name
 
 
 def test_the_rustdoc_stylesheet_fails_loudly_without_the_palette_markers(tmp_path, monkeypatch):
@@ -651,6 +665,30 @@ def test_the_back_bar_links_to_the_site_root_from_any_page(tmp_path, fake_cargo,
     result = subprocess.run(["node", "-e", driver], capture_output=True, text=True, check=True)
 
     assert result.stdout.strip() == home
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_back_link_moves_to_the_top_of_the_sidebar_once_the_page_is_parsed(tmp_path, fake_cargo):
+    _, bar = built_assets(tmp_path, fake_cargo)
+    script = bar.split("<script>")[2].split("</script>")[0]
+    driver = f"""
+      const moved = [];
+      const sidebar = {{ prepend: (node) => moved.push(node) }};
+      const listeners = {{}};
+      globalThis.document = {{
+        addEventListener: (event, callback) => {{ listeners[event] = callback; }},
+        querySelector: (selector) => selector === "nav.sidebar" ? sidebar : null,
+        getElementById: (id) => ({{ id }}),
+      }};
+      {script}
+      console.log(moved.length);  // not before the page is parsed
+      listeners.DOMContentLoaded();
+      console.log(JSON.stringify(moved));
+    """
+
+    result = subprocess.run(["node", "-e", driver], capture_output=True, text=True, check=True)
+
+    assert result.stdout.split() == ["0", '[{"id":"doc0-back"}]']
 
 
 def test_post_build_returns_the_failure_of_cargo_and_copies_nothing(tmp_path, fake_cargo, monkeypatch):

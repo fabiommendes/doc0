@@ -32,6 +32,13 @@ log = getLogger(__name__)
 #: The files of the rustdoc look, see ``doc0/_rustdoc``.
 RUSTDOC_DIR = Path(__file__).parent / "_rustdoc"
 
+#: The fonts of the doc0 theme, which the rustdoc stylesheet loads from
+#: ``doc0-fonts/`` next to it.
+FONTS_DIR = Path(__file__).parent / "_sphinx_theme" / "static" / "fonts"
+
+#: Where the fonts go, relative to ``api/rust/``: the ``url()`` of the stylesheet.
+FONTS_DESTINATION = "doc0-fonts"
+
 #: The doc0 theme stylesheet, whose palette rustdoc pages reuse.
 THEME_CSS = Path(__file__).parent / "_sphinx_theme" / "static" / "doc0.css"
 
@@ -218,7 +225,8 @@ class CargoAdapter:
     def post_build(self, build_dir: Path) -> int:
         """
         Run ``cargo doc`` for the documented crates, with the doc0 look, and
-        copy the pages to ``api/rust/`` of ``build_dir``. Returns the status
+        copy the pages (and the fonts of the look) to ``api/rust/`` of
+        ``build_dir``. Returns the status
         of cargo.
 
         The look goes through ``--config build.rustdocflags``, which cargo
@@ -255,6 +263,7 @@ class CargoAdapter:
         destination = build_dir / RUST_API_DIR
         shutil.rmtree(destination, ignore_errors=True)
         shutil.copytree(target / "doc", destination)
+        shutil.copytree(FONTS_DIR, destination / FONTS_DESTINATION)
         return 0
 
     def test(self, *, strict: bool) -> int:

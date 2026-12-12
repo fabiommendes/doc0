@@ -1,10 +1,83 @@
 /* doc0 look for rustdoc pages (rustdoc 1.94, passed with --extend-css).
  *
- * Only custom properties: rustdoc's own variables, set from the --doc0-*
- * tokens of the doc0 theme. The palette (:root and [data-theme="dark"]
- * blocks of doc0.css) is prepended by doc0 when it builds the crate docs,
- * so the tokens exist here and stay in one place.
+ * Almost only custom properties: rustdoc's own variables, set from the
+ * --doc0-* tokens of the doc0 theme. The palette (:root and
+ * [data-theme="dark"] blocks of doc0.css) is prepended by doc0 when it builds
+ * the crate docs, so the tokens exist here and stay in one place. The "ayu"
+ * theme of rustdoc is left as rustdoc ships it.
+ *
+ * The rustdoc HTML this file depends on, to check after a rustdoc upgrade
+ * (everything else is a variable):
+ *   - "Fira Sans" @font-face: rustdoc hard-codes that family in a long list of
+ *     selectors, so it is redefined here with the doc0 font instead of
+ *     repeating the list. Same for the weights it uses (400, 500).
+ *   - h1, h2: the heading font, as in the doc0 theme (--font-family covers
+ *     the rest). .sidebar h2 .version: the version in the sidebar, which sits
+ *     in the h2 of the crate name and must not take its font.
+ *   - nav.sidebar > .doc0-back: the back link, which back-bar.html moves to
+ *     the top of the sidebar (.doc0-back is doc0's own class).
+ *   - :root.sans-serif: rustdoc's "sans serif" setting redefines the font
+ *     variables with a higher specificity than :root.
+ *
+ * The fonts are copied next to this file's output, to doc0-fonts/, by
+ * CargoAdapter.post_build.
  */
+
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-italic.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 600; font-display: swap; src: url("doc0-fonts/bricolage-grotesque-latin-600-normal.woff2") format("woff2"); }
+
+/* "Fira Sans" is IBM Plex Sans here (weight 500 is the bold of rustdoc). */
+@font-face { font-family: "Fira Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Sans"; font-style: italic; font-weight: 400; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Fira Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Sans"; font-style: italic; font-weight: 500; font-display: swap; src: url("doc0-fonts/ibm-plex-sans-latin-600-italic.woff2") format("woff2"); }
+
+:root,
+:root.sans-serif {
+  --font-family: var(--doc0-font-body);
+  --font-family-code: var(--doc0-font-mono);
+  --code-block-border-radius: var(--doc0-radius);
+  --button-border-radius: var(--doc0-radius);
+  --toolbar-button-border-radius: var(--doc0-radius);
+}
+
+h1, h2 {
+  font-family: var(--doc0-font-heading);
+}
+
+.sidebar h2 .version {
+  font-family: var(--font-family);
+}
+
+/* The back link, at the top of the sidebar. Hidden until back-bar.html moves
+ * it there (a page without a sidebar has no place for it). Only rustdoc
+ * variables, so it also fits the "ayu" theme. */
+.doc0-back {
+  display: none;
+}
+
+.sidebar > .doc0-back {
+  display: block;
+  margin: 0 var(--sidebar-elems-left-padding);
+  padding: 0.7rem 0 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.8125rem;
+}
+
+.sidebar > .doc0-back a {
+  display: block;
+  text-decoration: none;
+}
+
+.sidebar > .doc0-back a:hover,
+.sidebar > .doc0-back a:focus-visible {
+  text-decoration: underline;
+}
 
 :root[data-theme="light"],
 :root:not([data-theme]),
@@ -66,4 +139,26 @@
   --settings-input-color: var(--doc0-accent);
   --sidebar-resizer-hover: var(--doc0-accent);
   --sidebar-resizer-active: var(--doc0-accent);
+
+  --settings-input-border-color: var(--doc0-border-strong);
+  --settings-button-color: var(--doc0-fg);
+  --settings-button-border-focus: var(--doc0-focus);
+  --search-result-link-focus-background-color: var(--doc0-bg-hover);
+  --search-error-code-background-color: var(--doc0-bg-hover);
+  --search-results-grey-color: var(--doc0-fg-muted);
+  --search-tab-title-count-color: var(--doc0-fg-muted);
+  --crate-search-hover-border: var(--doc0-accent);
+  --scrollbar-track-background-color: var(--doc0-bg-sidebar);
+  --scrollbar-thumb-background-color: var(--doc0-border-strong);
+  --scrollbar-color: var(--doc0-border-strong) var(--doc0-bg-sidebar);
+  --src-line-numbers-span-color: var(--doc0-accent);
+  --code-highlight-number-color: var(--doc0-code-string);
+  --code-highlight-literal-color: var(--doc0-sig-keyword);
+  --code-highlight-macro-color: var(--doc0-accent);
+  --code-highlight-attribute-color: var(--doc0-fg-muted);
+  --code-highlight-self-color: var(--doc0-sig-keyword);
+  --code-highlight-prelude-color: var(--doc0-sig-type);
+  --code-highlight-prelude-val-color: var(--doc0-sig-keyword);
+  --code-highlight-lifetime-color: var(--doc0-fg-muted);
+  --code-highlight-question-mark-color: var(--doc0-fg-muted);
 }
