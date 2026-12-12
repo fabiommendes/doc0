@@ -11,7 +11,6 @@ maintainers = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "myst-parser>=5.1.0",
     "rich>=15.0.0",
     "sphinx>=9.1.0",
     "sphinx-autobuild>=2025.8.25",
@@ -35,6 +34,9 @@ Homepage = "http://github.com/fabiommendes/doc0"
 Repository = "http://github.com/fabiommendes/doc0"
 Documentation = "https://doc-zero.readthedocs.io/"
 
+[project.entry-points."sphinx.html_themes"]
+doc0 = "doc0._sphinx_theme"
+
 [project.scripts]
 doc0 = "doc0.cli:main"
 doc-zero = "doc0.cli:main"
@@ -50,8 +52,18 @@ module-root = ""
 [tool.mypy]
 strict = true
 
+[[tool.mypy.overrides]]
+module = ["sphinx_autobuild.*", "docutils.*", "pygments.*"]
+ignore_missing_imports = true
+
 [dependency-groups]
-dev = ["ruff>=0.15.15", "pytest>=9.0.0", "pytest-cov>=7.0.0", "taskipy>=1.14.0"]
+dev = [
+    "mypy>=1.18",
+    "pytest>=9.0.0",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.15",
+    "taskipy>=1.14.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -59,6 +71,8 @@ testpaths = ["tests"]
 # `pytest -m slow`.
 addopts = ["-m", "not slow"]
 markers = ["slow: clones and builds external projects (network, minutes)"]
+# Raised by Sphinx's own napoleon extension, not by doc0.
+filterwarnings = ["ignore:The mapping interface for autodoc options:Warning"]
 
 [tool.coverage.run]
 source = ["doc0"]
@@ -70,9 +84,11 @@ docs-serve = { cmd = "uv run doc-zero serve", help = "Serve HTML documentation w
 test = "pytest tests"
 coverage = "pytest tests --cov=doc0 --cov-report=term-missing"
 lint = "ruff check ."
+typecheck = "mypy doc0"
 build = "uv build"
 release = """
     uv run task lint \\
+        && uv run task typecheck \\
         && uv run task test \\
         && uv run task docs \\
         && uv run task build \\
@@ -81,4 +97,4 @@ release = """
 """
 
 [tool.doc-zero]
-theme = "rtd"
+theme = "doc0"

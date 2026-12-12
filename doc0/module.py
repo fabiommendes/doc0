@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import ast
+import functools
 import inspect
+import re
 import sys
 from dataclasses import dataclass
 from logging import getLogger
@@ -47,6 +50,14 @@ class ModuleSpec:
         elif not self.path.is_dir() and self.path.suffix != ".py":
             raise ValueError(f"Module path {self.path} is not a Python file.")
 
+    @property
+    def import_root(self) -> Path:
+        """
+        The directory that must be on ``sys.path`` to import this module by
+        its dotted name: the one holding its top-level package.
+        """
+        return self.path.parents[self.name.count(".")]
+
     def load_module(self) -> Module:
         """
         Load the module from the spec.
@@ -61,7 +72,7 @@ class ModuleSpec:
         import importlib
 
         if self.name not in sys.modules:
-            import_root = str(self.path.parents[self.name.count(".")])
+            import_root = str(self.import_root)
             if import_root not in sys.path:
                 sys.path.insert(0, import_root)
             importlib.invalidate_caches()
@@ -143,7 +154,7 @@ class Module:
             return None
         return list(exports)
 
-    def render(self) -> str:
+    def render(self, *, summary: bool = False) -> str:
         """
         Render the module documentation as reStructuredText.
 
@@ -152,10 +163,17 @@ class Module:
         declaration order, grouped under their sections. Otherwise, falls
         back to a single ``automodule`` block listing all members in
         whatever order Sphinx's autodoc picks.
-        """
-        return "\n".join(self._iter_lines())
 
-    def _iter_lines(self) -> Iterator[str]:
+        With ``summary``, a "Summary" section follows the module docstring:
+        one table per ``#:`` section (a single untitled one if there are no
+        sections) listing each export's name (linked to its entry below),
+        its kind (``class``, ``function``, ``property`` or ``data``) and the
+        first sentence of its docstring. The fallback listing has no summary,
+        since its members are not known before Sphinx runs.
+        """
+        return "\n".join(self._iter_lines(summary))
+
+    def _iter_lines(self, summary: bool) -> Iterator[str]:
         yield self.name
         yield "=" * len(self.name)
         yield ""
@@ -171,8 +189,58 @@ class Module:
         yield f".. automodule:: {self.name}"
         yield ""
 
+        if summary:
+            yield from self._iter_summary_lines(sections)
         for section in sections:
             yield from self._iter_section_lines(section)
+
+    def _iter_summary_lines(self, sections: list[Section]) -> Iterator[str]:
+        yield "Summary"
+        yield "-------"
+        yield ""
+        for section in sections:
+            yield f".. list-table:: {section.title or ''}".rstrip()
+            yield "   :class: doc0-summary"
+            yield "   :widths: auto"
+            yield ""
+            for name in section.names:
+                obj = getattr(self.module, name, None)
+                yield f"   * - :py:obj:`~{self.name}.{name}`"
+                yield f"     - ``{_kind(obj)}``"
+                yield f"     - {self._summary_text(name, obj)}".rstrip()
+            yield ""
+
+    def _summary_text(self, name: str, obj: object) -> str:
+        """
+        The first sentence of the docstring of ``obj``, the export ``name``
+        of this module, escaped to be a reST paragraph. Empty if there is no
+        docstring. Data has no docstring of its own: it is read from the
+        ``#:`` comment above its assignment, like autodoc does.
+        """
+        if _kind(obj) == "data":
+            doc = self._attribute_doc(name)
+        else:
+            doc = inspect.getdoc(obj) or ""
+            # A dataclass without a docstring gets its signature as one.
+            if inspect.isclass(obj) and doc.startswith(f"{obj.__name__}("):
+                doc = ""
+        paragraph = " ".join(doc.strip().split("\n\n")[0].split())
+        match = re.match(r"(.+?[.!?])(?:\s|$)", paragraph)
+        return _escape_inline(match.group(1) if match else paragraph)
+
+    def _attribute_doc(self, name: str) -> str:
+        """
+        The ``#:`` comment or the docstring after the assignment of the
+        module-level ``name``, or an empty string.
+        """
+        from sphinx.errors import PycodeError
+        from sphinx.pycode import ModuleAnalyzer
+
+        try:
+            docs = ModuleAnalyzer.for_module(self.name).find_attr_docs()
+        except PycodeError:
+            return ""
+        return "\n".join(docs.get(("", name), []))
 
     def _iter_section_lines(self, section: Section) -> Iterator[str]:
         if section.title:
@@ -191,19 +259,52 @@ class Module:
 
     def _iter_member_lines(self, name: str) -> Iterator[str]:
         qualname = f"{self.name}.{name}"
-        obj = getattr(self.module, name, None)
+        kind = _kind(getattr(self.module, name, None))
 
-        if inspect.isclass(obj):
+        if kind == "class":
             yield f".. autoclass:: {qualname}"
             yield "   :members:"
             yield "   :member-order: bysource"
-        elif inspect.isroutine(obj):
+        elif kind == "function":
             yield f".. autofunction:: {qualname}"
         else:
             yield f".. autodata:: {qualname}"
 
 
-def find_public_modules(roots: Iterable[ModuleSpec]) -> list[Module]:
+def _kind(obj: object) -> str:
+    """
+    The kind of an exported object, as shown in the summary table.
+    """
+    if inspect.isclass(obj):
+        return "class"
+    # Before isroutine: a cached_property is a non-data descriptor.
+    if isinstance(obj, (property, functools.cached_property)):
+        return "property"
+    if inspect.isroutine(obj):
+        return "function"
+    return "data"
+
+
+#: Inline literals and roles keep their markup; everything else is plain text.
+_INLINE_MARKUP = re.compile(r"(``[^`]+``|:[\w:.+-]+:`[^`]+`)")
+
+
+def _escape_inline(text: str) -> str:
+    """
+    Escape ``text`` so reST renders it as written, except for inline
+    literals and roles, which a docstring's first sentence may use.
+    """
+    parts = _INLINE_MARKUP.split(text)
+    # The odd parts are the markup captured by the group.
+    escaped = [
+        part if index % 2 else re.sub(r"([\\*`|_\[\]])", r"\\\1", part)
+        for index, part in enumerate(parts)
+    ]
+    result = "".join(escaped)
+    return f"\\{result}" if result[:1] in "-+#>|:(" and result else result
+
+
+def find_public_modules(roots: Iterable[ModuleSpec], *, strict: bool = False) -> list[Module]:
     """
     Load and return the public modules of a project, in documentation
     order: every root module, in the given order (always included,
@@ -211,32 +312,59 @@ def find_public_modules(roots: Iterable[ModuleSpec]) -> list[Module]:
     public submodules -- in the given root order, then in
     ``iter_submodules(skip_private=True)`` order.
 
-    A submodule with no docstring is skipped (logged at DEBUG). Submodules
-    with no, or an empty, ``__all__`` are still included, but logged at
-    WARNING.
+    Whether a submodule has a docstring is read from its source, before
+    importing it: a submodule without one is skipped (logged at DEBUG) and
+    never imported. Submodules with no, or an empty, ``__all__`` are still
+    included, but logged at WARNING.
 
-    Import errors propagate with their original type, with a note
-    attached naming the dotted module name and its source path.
+    A root module that fails to import is fatal: its exception propagates
+    with its original type, with a note attached naming the dotted module
+    name and its source path. A submodule that fails to import (or doesn't
+    parse) is skipped with a WARNING, unless ``strict`` is set, in which
+    case it is fatal too.
     """
     roots = list(roots)
     public_modules = [_load_module(root) for root in roots]
 
     for root in roots:
         for sub_module in root.iter_submodules(skip_private=True):
-            mod = _load_module(sub_module)
-            if mod.docstring is None:
-                log.debug("Skipping module %s: no docstring", sub_module.name)
+            try:
+                has_docstring = _has_docstring(sub_module.source_path)
+                if not has_docstring:
+                    log.debug("Skipping module %s: no docstring", sub_module.name)
+                    continue
+                mod = _load_module(sub_module)
+            except (Exception, SystemExit) as exc:
+                # SystemExit: scripts that parse sys.argv at import time.
+                if strict:
+                    raise
+                log.warning(
+                    "Skipping module %s: %s: %s", sub_module.name, type(exc).__name__, exc
+                )
                 continue
 
             if mod.exports is None:
                 if parse_reexport_sections(mod.source_path, mod.module) is None:
                     log.warning("Module %s has no __all__ attribute", sub_module.name)
             elif not mod.exports:
-                log.warning("Module %s do not export any symbols", sub_module.name)
+                log.warning("Module %s does not export any symbols", sub_module.name)
 
             public_modules.append(mod)
 
     return public_modules
+
+
+def _has_docstring(source_path: Path) -> bool:
+    """
+    True if the module at ``source_path`` starts with a docstring, read
+    statically. Raises ``SyntaxError`` (with a note) if it doesn't parse.
+    """
+    try:
+        tree = ast.parse(source_path.read_bytes(), filename=str(source_path))
+    except SyntaxError as exc:
+        exc.add_note(f"doc0: while parsing {source_path}")
+        raise
+    return ast.get_docstring(tree) is not None
 
 
 def _load_module(spec: ModuleSpec) -> Module:
@@ -247,6 +375,6 @@ def _load_module(spec: ModuleSpec) -> Module:
     """
     try:
         return spec.load_module()
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         exc.add_note(f"doc0: while importing module {spec.name!r} from {spec.source_path}")
         raise

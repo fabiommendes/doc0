@@ -1,0 +1,16 @@
+[project]
+name = "showcase"
+version = "1.2.0"
+description = "Python shapes the doc0 theme has to render: big classes, overloads, dataclasses, long values."
+
+[project.urls]
+Repository = "https://example.com/showcase"
+Changelog = "https://example.com/showcase/changelog"
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "showcase"
+module-root = ""

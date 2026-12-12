@@ -56,6 +56,30 @@ def test_local_corpus_project_is_green(tmp_path: Path, name: str):
     check_pages(project / "dist" / "docs", MANIFEST["local"][name]["pages"], exact=True)
 
 
+@pytest.mark.parametrize("name", sorted(MANIFEST["local"]))
+def test_local_corpus_project_builds_without_doc0_and_without_warnings(
+    tmp_path: Path, name: str
+):
+    """
+    Read the Docs and ``doc0 serve`` run Sphinx in a process of their own,
+    where only the generated conf.py tells autodoc where the (uninstalled)
+    project lives.
+    """
+    project = tmp_path / name
+    shutil.copytree(CORPUS / name, project)
+    Doc0.load(project).init()
+    out = tmp_path / "html"
+
+    result = run(
+        [sys.executable, "-m", "sphinx", "-W", "--keep-going", "-q", project / "docs", out],
+        cwd=tmp_path,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout[-3000:]
+    check_pages(out, MANIFEST["local"][name]["pages"], exact=True)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("name", sorted(MANIFEST.get("external", {})))
 def test_external_corpus_project_is_green(tmp_path: Path, name: str):
@@ -91,5 +115,6 @@ def run(
 
 
 def _clean_env() -> dict[str, str]:
-    # Don't let the test runner's virtualenv leak into the project's.
-    return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    # Don't let the test runner's virtualenv or import path leak into the
+    # project's.
+    return {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}

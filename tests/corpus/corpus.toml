@@ -35,6 +35,18 @@
 "api/reexp.html" = ["reexp.App", "reexp.run", "reexp.get_terminal_size", "reexp.main"]
 "api/reexp.colors.html" = ["reexp.colors.GREEN"]
 
+[local.showcase.pages]
+"api/showcase.html" = [
+    "showcase.Registry",
+    "showcase.Registry.add",
+    "showcase.Point",
+    "showcase.parse",
+    "showcase.connect",
+    "showcase.DEFAULT_TEMPLATE",
+]
+"api/showcase.plain.html" = ["showcase.plain.slugify", "showcase.plain.SEPARATOR"]
+"api/showcase.bare.html" = ["showcase.bare.helper", "showcase.bare.Helper"]
+
 [external.attrs]
 git = "https://github.com/python-attrs/attrs"
 ref = "26.1.0"

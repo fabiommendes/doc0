@@ -16,6 +16,10 @@ SPHINX_THEME_ALIASES = {
     "default": "alabaster",
 }
 
+#: The theme bundled with doc0 (``doc0/_sphinx_theme``, registered through the
+#: ``sphinx.html_themes`` entry point). Not an alias: it is the Sphinx name.
+DOC0_THEME = "doc0"
+
 #: The theme used when neither ``--theme`` nor ``[tool.doc-zero] theme`` is set.
 DEFAULT_THEME = "default"
 

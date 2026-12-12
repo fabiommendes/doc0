@@ -1,0 +1,12 @@
+[theme]
+inherit = "basic"
+stylesheets = [
+    "doc0.css",
+]
+# The layout renders its own navigation; the basic sidebars don't apply.
+sidebars = []
+pygments_style = { default = "doc0._sphinx_theme.styles.Doc0Light" }
+
+[options]
+# doctools.js binds "/" and Esc to the full-text search; the filter uses them.
+enable_search_shortcuts = "False"

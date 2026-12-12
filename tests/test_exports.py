@@ -362,3 +362,20 @@ def test_tuple_all_is_supported_same_as_list(tmp_path):
 
     assert "Types" in rendered.splitlines()
     assert ".. autoclass:: mod.Foo" in rendered.splitlines()
+
+
+def test_annotated_all_is_parsed_like_a_plain_assignment(tmp_path):
+    rendered = render(
+        tmp_path,
+        """\
+        __all__: list[str] = [
+            "make_bar",
+            #: Types
+            "Foo",
+        ]
+        """,
+        name="annotated",
+    )
+
+    assert rendered.index("annotated.make_bar") < rendered.index("Types")
+    assert rendered.index("Types") < rendered.index("annotated.Foo")

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict, overload
 from warnings import warn
 
+from .errors import ConfigError, LayoutError
 from .module import ModuleSpec
 
 log = getLogger(__name__)
@@ -23,7 +24,7 @@ class PyProject:
     root: Path
 
     #: Raw data from the pyproject.toml file
-    data: dict = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """
@@ -32,13 +33,17 @@ class PyProject:
         pyproject_path = self.root / "pyproject.toml"
         if pyproject_path.exists():
             with pyproject_path.open("rb") as f:
-                self.data = tomllib.load(f)
+                try:
+                    self.data = tomllib.load(f)
+                except tomllib.TOMLDecodeError as exc:
+                    raise ConfigError(f"Invalid TOML in {pyproject_path}: {exc}") from exc
         else:
             warn("pyproject.toml not found")
 
     @property
     def project(self) -> dict[str, TomlValue]:
-        return self.data.get("project", {})
+        project: dict[str, TomlValue] = self.data.get("project", {})
+        return project
 
     @property
     def name(self) -> str:
@@ -55,7 +60,7 @@ class PyProject:
     @property
     def authors(self) -> list[Author]:
         data = self.get("project.authors", type=list)
-        return [Author(**item) for item in data]
+        return [Author(**item) for item in data]  # type: ignore[typeddict-item]
 
     def __getitem__(self, key: str) -> TomlValue:
         data = self.data
@@ -114,10 +119,11 @@ class PyProject:
             The list of root module specifications.
 
         Raises:
-            RuntimeError: If no layout applies, or if the ``uv_build`` layout
+            LayoutError: If no layout applies, or if the ``uv_build`` layout
                 applies but a configured module cannot be found on disk.
-            ValueError: If ``[tool.uv.build-backend].module-name`` has an
-                invalid type.
+                It is also a ``RuntimeError``.
+            ConfigError: If ``[tool.uv.build-backend].module-name`` has an
+                invalid type. It is also a ``ValueError``.
         """
         facts = self._project_facts()
         layouts = (
@@ -134,7 +140,7 @@ class PyProject:
 
         tried = "\n".join(reasons)
         msg = f"Could not determine the layout of the project at {facts.root}. Tried:\n{tried}"
-        raise RuntimeError(msg)
+        raise LayoutError(msg)
 
     def _project_facts(self) -> _ProjectFacts:
         """
@@ -170,7 +176,7 @@ class PyProject:
             names = name
         else:
             msg = f"Invalid option: tool.uv.build-backend.module-name={name!r}"
-            raise ValueError(msg)
+            raise ConfigError(msg)
 
         specs = []
         for module_name in names:
@@ -182,7 +188,7 @@ class PyProject:
                     f"uv_build: module {module_name!r} not found at {expected} "
                     f"(module-root={module_root!r}, module-name={module_name!r})"
                 )
-                raise RuntimeError(msg)
+                raise LayoutError(msg)
             specs.append(ModuleSpec(name=module_name, path=path))
         return specs
 
@@ -217,7 +223,8 @@ class PyProject:
 # Auxiliary types
 #
 class Author(TypedDict):
-    name: str
+    # PEP 621 allows an author with only a name or only an email.
+    name: NotRequired[str]
     email: NotRequired[str]
 
 

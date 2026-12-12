@@ -164,9 +164,11 @@ def _find_all_literal(source: str) -> ast.List | ast.Tuple | None:
 
     found: ast.List | ast.Tuple | None = None
     for stmt in tree.body:
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            continue
         if "__all__" not in _assignment_targets(stmt):
             continue
-        value = stmt.value  # type: ignore[union-attr]
+        value = stmt.value
         if not isinstance(value, (ast.List, ast.Tuple)) or found is not None:
             # Not a plain literal, or a second __all__ assignment: too
             # ambiguous to trust statically.

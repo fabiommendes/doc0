@@ -4,8 +4,10 @@ Scenario tests for doc0's module-loading public API: ModuleSpec and Module.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
-from conftest import make_module_file, make_package
+from conftest import make_module_file, make_package, write
 
 from doc0 import Module, ModuleSpec
 from doc0.module import find_public_modules
@@ -289,21 +291,63 @@ def test_find_public_modules_warns_about_missing_or_empty_all(tmp_path, caplog):
 
     messages = [r.message for r in caplog.records if r.levelname == "WARNING"]
     assert messages == [
-        "Module pm_w.empty do not export any symbols",
+        "Module pm_w.empty does not export any symbols",
         "Module pm_w.legacy has no __all__ attribute",
     ]
 
 
-def test_find_public_modules_names_the_module_that_failed_to_import(tmp_path):
-    pkg = make_package(tmp_path / "pm_err")
-    broken = make_module_file(pkg / "broken.py", body="this is not valid python !!!")
+def test_find_public_modules_skips_a_submodule_that_fails_to_import(tmp_path, caplog):
+    pkg = make_package(tmp_path / "pm_skip")
+    make_module_file(pkg / "ok.py", docstring="Fine.", all_=[])
+    make_module_file(pkg / "optional.py", docstring="Needs an extra.", body="import not_installed_dep\n")
+    make_module_file(pkg / "broken.py", docstring=None, body="this is not valid python !!!")
+    make_module_file(pkg / "script.py", docstring="CLI.", body="raise SystemExit('usage: script A B')\n")
 
-    with pytest.raises(SyntaxError) as excinfo:
-        find_public_modules([ModuleSpec(name="pm_err", path=pkg)])
+    with caplog.at_level("WARNING"):
+        modules = find_public_modules([ModuleSpec(name="pm_skip", path=pkg)])
+
+    assert [m.name for m in modules] == ["pm_skip", "pm_skip.ok"]
+    skipped = [r.message for r in caplog.records if r.message.startswith("Skipping")]
+    assert len(skipped) == 3
+    assert skipped[0].startswith("Skipping module pm_skip.broken: SyntaxError")
+    assert skipped[1].startswith("Skipping module pm_skip.optional: ModuleNotFoundError")
+    assert skipped[2] == "Skipping module pm_skip.script: SystemExit: usage: script A B"
+
+
+def test_find_public_modules_does_not_import_submodules_without_docstring(tmp_path):
+    pkg = make_package(tmp_path / "pm_noimp")
+    make_module_file(pkg / "script.py", docstring=None, body="raise SystemExit('imported!')\n")
+
+    modules = find_public_modules([ModuleSpec(name="pm_noimp", path=pkg)])
+
+    assert [m.name for m in modules] == ["pm_noimp"]
+    assert "pm_noimp.script" not in sys.modules
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [("this is not valid python !!!", SyntaxError), ("import not_installed_dep\n", ImportError)],
+)
+def test_find_public_modules_strict_names_the_module_that_failed(tmp_path, body, error):
+    pkg = make_package(tmp_path / "pm_err")
+    broken = make_module_file(pkg / "broken.py", body=body)
+
+    with pytest.raises(error) as excinfo:
+        find_public_modules([ModuleSpec(name="pm_err", path=pkg)], strict=True)
 
     notes = "\n".join(getattr(excinfo.value, "__notes__", []))
-    assert "pm_err.broken" in notes
+    assert "broken.py" in notes
+    assert error is SyntaxError or "pm_err.broken" in notes
     assert str(broken) in notes
+
+
+def test_find_public_modules_root_import_error_is_always_fatal(tmp_path):
+    pkg = make_package(tmp_path / "pm_root", body="import not_installed_dep\n")
+
+    with pytest.raises(ImportError) as excinfo:
+        find_public_modules([ModuleSpec(name="pm_root", path=pkg)])
+
+    assert "pm_root" in "\n".join(excinfo.value.__notes__)
 
 
 def test_find_public_modules_supports_relative_imports_in_uninstalled_project(
@@ -438,3 +482,52 @@ def test_module_render_lists_explicit_reexports_when_there_is_no_all(tmp_path):
         "",
         ".. autofunction:: reexp.main",
     ]
+
+
+def test_module_summary_of_a_dataclass_without_docstring_and_of_a_module_that_cannot_be_analyzed(
+    tmp_path,
+):
+    path = write(
+        tmp_path / "records.py",
+        """
+        \"\"\"Records.\"\"\"
+        from dataclasses import dataclass
+
+        @dataclass
+        class Row:
+            x: int
+
+        LIMIT = 3
+        __all__ = ["Row", "LIMIT"]
+        """,
+    )
+    module = ModuleSpec(name="records", path=path).load_module()
+
+    assert summary_cells(module.render(summary=True)) == [
+        ("Row", "class", ""),  # the signature dataclass puts in __doc__ is not a summary
+        ("LIMIT", "data", ""),
+    ]
+
+    # A module that is not importable by its name has no source to analyze:
+    # the data keeps its row, without a description.
+    import types
+
+    ghost = types.ModuleType("ghost")
+    ghost.__all__ = ["LIMIT"]  # type: ignore[attr-defined]
+    ghost.LIMIT = 3  # type: ignore[attr-defined]
+    source = write(tmp_path / "ghost_source.py", "LIMIT = 3\n__all__ = ['LIMIT']\n")
+
+    assert summary_cells(Module(source_path=source, name="ghost", module=ghost).render(summary=True)) == [
+        ("LIMIT", "data", "")
+    ]
+
+
+def summary_cells(rendered):
+    rows, cells = [], []
+    for line in rendered.splitlines():
+        if line.startswith("   * - "):
+            cells = [line.removeprefix("   * - ").rsplit(".", 1)[1].rstrip("`")]
+            rows.append(cells)
+        elif line.startswith("     -"):
+            cells.append(line.removeprefix("     -").strip().strip("`"))
+    return [tuple(row) for row in rows]
